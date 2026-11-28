@@ -172,6 +172,36 @@
 
 ## 安装方法
 
+### 直接下载 APK（普通用户）
+
+如果你只是想安装使用，不需要编译：
+
+**[下载 CanonRawEditor-v1.1.0.apk](https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.0/CanonRawEditor-v1.1.0.apk)** · [Release 页面](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.0)
+
+| 项目 | 值 |
+| --- | --- |
+| 版本 | 1.1.0（versionCode 14） |
+| 大小 | 10,132,642 字节（约 9.7 MiB） |
+| 系统 | Android 8.0（API 26）及以上 |
+| ABI | `arm64-v8a` 真机、`x86_64` 模拟器；不含 32 位 |
+| 签名 | APK Signature Scheme v2/v3 |
+| APK SHA-256 | `a28413a73c949da6d506e5fcc88ed5cf08830a1d4f3c9ad8ec3cde59fda050b2` |
+| 证书 SHA-256 | `F3:54:C4:7D:0B:A8:B9:14:27:C1:D4:B6:74:50:9D:91:40:80:EE:D1:ED:E1:97:17:47:B1:27:BC:57:26:CD:0B` |
+
+安装：下载后把文件传到手机，用文件管理器打开；首次安装需允许“安装未知应用”。也可以用 ADB：
+
+```bash
+adb install -r CanonRawEditor-v1.1.0.apk
+```
+
+Windows 上可校验下载：
+
+```powershell
+certutil -hashfile CanonRawEditor-v1.1.0.apk SHA256
+```
+
+> 后续版本升级必须使用同一签名证书；请妥善备份 keystore（仓库中不保存）。
+
 ### 环境要求
 
 | 项目 | 要求 |
@@ -186,9 +216,9 @@
 | 设备 | Android 8.0（API 26）及以上，arm64-v8a 真机；x86_64 模拟器也可 |
 | 磁盘与网络 | 首次构建约需下载 1–2GB（Gradle、依赖、NDK）；首次编译 5–15 分钟，视机器而定 |
 
-> 仓库**不包含预编译 APK**，需要从源码构建。当前 release 构建未配置签名，个人安装请使用 debug APK。
+> GitHub Release 提供已签名 APK（见上）；仓库不保存签名密钥。若要从源码构建 release 包，请在 `app/build.gradle.kts` 中配置自己的 `signingConfig`；debug 构建可直接安装。
 
-### 用 Android Studio 构建（推荐）
+### 从源码构建（Android Studio）
 
 1. **获取源码**：在 GitHub 页面点 **Code → Download ZIP**，或使用 `git clone` 克隆本仓库，然后解压，进入解压后的项目根目录（能看到 `settings.gradle.kts` 的那一层）。
 2. **打开项目**：Android Studio → `File → Open` → 选择该根目录。不要打开 `app` 子目录，否则 Gradle 找不到根项目。
@@ -242,7 +272,7 @@ app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-也可以把 `app-debug.apk` 传到手机，用文件管理器点击安装（需要允许“安装未知应用”）。debug APK 使用调试签名，适合个人测试；如果要发布，请在 `app/build.gradle.kts` 中配置自己的 release `signingConfig`，否则 `assembleRelease` 产物没有签名，无法直接安装。
+也可以把 `app-debug.apk` 传到手机，用文件管理器点击安装（需要允许“安装未知应用”）。debug APK 使用调试签名，适合个人测试。GitHub Release 中的 `CanonRawEditor-v1.1.0.apk` 已用项目 release keystore 签名，可直接安装；如果自行构建 release 包，需要在 `app/build.gradle.kts` 中配置自己的 `signingConfig`，否则 `assembleRelease` 产物没有签名，无法直接安装。
 
 应用首次启动不需要登录，也不会申请存储、相机或网络权限。
 
