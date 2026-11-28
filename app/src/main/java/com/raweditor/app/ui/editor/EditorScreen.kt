@@ -1,0 +1,368 @@
+package com.raweditor.app.ui.editor
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.raweditor.app.data.ExportFormat
+import com.raweditor.app.data.LibraryPhoto
+import com.raweditor.app.model.CropAspect
+import com.raweditor.app.model.CropRect
+import com.raweditor.app.model.CropState
+import com.raweditor.app.model.EditParameters
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+enum class EditorTab(val label: String) {
+    Adjust("调整"),
+    Curves("曲线"),
+    Crop("裁剪"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(
+    viewModel: EditorViewModel,
+    photo: LibraryPhoto,
+    defaultFormat: ExportFormat = ExportFormat.Jpeg,
+    defaultQuality: Int = 95,
+    onBack: () -> Unit,
+) {
+    val state by viewModel.state.collectAsState()
+    var tab by remember { mutableStateOf(EditorTab.Adjust) }
+    var aspect by remember { mutableStateOf(CropAspect.Free) }
+    var showExport by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(photo.id) { viewModel.open(photo) }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.dismissMessage()
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        photo.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { viewModel.resetAll() }) { Text("重置") }
+                    IconButton(onClick = { showExport = true }) {
+                        Icon(Icons.Filled.Share, contentDescription = "导出")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            // ---------------- 图像区 ----------------
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                when {
+                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    state.error != null -> Column(
+                        Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            state.error.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(24.dp),
+                        )
+                        TextButton(onClick = onBack) { Text("返回") }
+                    }
+                    state.previewBitmap != null -> {
+                        // 解码数据已直立（libraw 输出时应用了旋转标记），
+                        // 这里按内容宽高比适配显示：竖拍照片完整显示、左右留边
+                        val bmp = state.previewBitmap!!
+                        val density = LocalDensity.current
+                        val scale = min(
+                            constraints.maxWidth.toFloat() / bmp.width,
+                            constraints.maxHeight.toFloat() / bmp.height,
+                        )
+                        val iw = (bmp.width * scale).roundToInt().coerceAtLeast(1)
+                        val ih = (bmp.height * scale).roundToInt().coerceAtLeast(1)
+                        val imageModifier = Modifier
+                            .align(Alignment.Center)
+                            .size(with(density) { iw.toDp() }, with(density) { ih.toDp() })
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = imageModifier.graphicsLayer { previewTransform(state) },
+                        )
+                        if (tab == EditorTab.Crop) {
+                            Box(imageModifier) {
+                                CropOverlay(
+                                    crop = state.params.crop,
+                                    aspect = aspect,
+                                    onCropChange = { c -> viewModel.setParam { it.copy(crop = c) } },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                }
+                // 直方图
+                state.histogram?.let {
+                    HistogramView(
+                        it,
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .size(width = 128.dp, height = 68.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    )
+                }
+                if (state.busyDecode) {
+                    LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
+                }
+                // 导出中覆盖层：阻断交互并提示
+                if (state.exporting) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color(0xB3000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = Color.White)
+                            Text(
+                                "正在导出…",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    }
+                }
+                // 拍摄信息
+                state.info?.let { info ->
+                    val wText = if (info.flip and 4 != 0) "${info.height}×${info.width}" else "${info.width}×${info.height}"
+                    Text(
+                        "ISO ${info.iso}  ${info.shutterText}  ${info.focalText}  $wText",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                            .background(Color(0x66000000), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // ---------------- 底部面板 ----------------
+            Column(Modifier.fillMaxWidth()) {
+                if (tab == EditorTab.Crop) {
+                    CropToolbar(
+                        aspect = aspect,
+                        onAspect = { a ->
+                            aspect = a
+                            applyAspect(viewModel, a)
+                        },
+                        onRotate = {
+                            viewModel.setParam {
+                                it.copy(crop = it.crop.copy(quarterTurns = (it.crop.quarterTurns + 1) % 4))
+                            }
+                        },
+                        onFlipH = { viewModel.setParam { it.copy(crop = it.crop.copy(flipH = !it.crop.flipH)) } },
+                        onFlipV = { viewModel.setParam { it.copy(crop = it.crop.copy(flipV = !it.crop.flipV)) } },
+                        onReset = {
+                            aspect = CropAspect.Free
+                            viewModel.setParam { it.copy(crop = CropState()) }
+                        },
+                    )
+                }
+                TabRow(selectedTabIndex = tab.ordinal) {
+                    EditorTab.entries.forEach { t ->
+                        Tab(
+                            selected = tab == t,
+                            onClick = { tab = t },
+                            text = { Text(t.label) },
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(232.dp)) {
+                    when (tab) {
+                        EditorTab.Adjust -> AdjustPanel(
+                            params = state.params,
+                            onParam = viewModel::setParam,
+                        )
+                        EditorTab.Curves -> CurvesEditor(
+                            points = state.params.curvePoints,
+                            onChange = { pts -> viewModel.setParam { it.copy(curvePoints = pts) } },
+                            onReset = {
+                                viewModel.setParam { it.copy(curvePoints = EditParameters.defaultCurvePoints) }
+                            },
+                        )
+                        EditorTab.Crop -> Text(
+                            "在上方选择宽高比；拖动图片上的裁剪框移动，双指缩放调整大小",
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showExport) {
+        ExportDialog(
+            exporting = state.exporting,
+            initialFormat = defaultFormat,
+            initialQuality = defaultQuality,
+            onExport = { f, q -> viewModel.export(f, q) },
+            onDismiss = { showExport = false },
+        )
+    }
+}
+
+/** 预览变换：旋转/翻转/裁剪区域放大居中（解码数据已直立，这里只叠加用户旋转） */
+private fun GraphicsLayerScope.previewTransform(state: EditorUiState) {
+    val crop = state.params.crop
+    rotationZ = ((crop.quarterTurns * 90) % 360).toFloat()
+    val r = crop.rect
+    if (r != null) {
+        val s = min(1f / r.width, 1f / r.height)
+        scaleX = (if (crop.flipH) -1f else 1f) * s
+        scaleY = (if (crop.flipV) -1f else 1f) * s
+        translationX = size.width / 2f - (r.left + r.width / 2f) * size.width * s
+        translationY = size.height / 2f - (r.top + r.height / 2f) * size.height * s
+    } else {
+        scaleX = if (crop.flipH) -1f else 1f
+        scaleY = if (crop.flipV) -1f else 1f
+        translationX = 0f
+        translationY = 0f
+    }
+}
+
+private fun applyAspect(viewModel: EditorViewModel, a: CropAspect) {
+    val ratio = a.ratio
+    viewModel.setParam {
+        it.copy(
+            crop = if (ratio == null) {
+                it.crop.copy(rect = null)
+            } else {
+                val w = if (ratio >= 1f) 1f else ratio
+                val h = if (ratio >= 1f) 1f / ratio else 1f
+                it.crop.copy(
+                    rect = CropRect(
+                        (1f - w) / 2f,
+                        (1f - h) / 2f,
+                        (1f + w) / 2f,
+                        (1f + h) / 2f,
+                    )
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun CropToolbar(
+    aspect: CropAspect,
+    onAspect: (CropAspect) -> Unit,
+    onRotate: () -> Unit,
+    onFlipH: () -> Unit,
+    onFlipV: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CropAspect.entries.forEach { a ->
+                FilterChip(
+                    selected = aspect == a,
+                    onClick = { onAspect(a) },
+                    label = { Text(a.label) },
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onRotate) { Text("旋转 90°") }
+            TextButton(onClick = onFlipH) { Text("水平翻转") }
+            TextButton(onClick = onFlipV) { Text("垂直翻转") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onReset) { Text("重置裁剪") }
+        }
+    }
+}

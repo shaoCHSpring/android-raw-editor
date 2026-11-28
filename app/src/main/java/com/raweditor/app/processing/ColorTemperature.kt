@@ -1,0 +1,73 @@
+package com.raweditor.app.processing
+
+import kotlin.math.ln
+import kotlin.math.pow
+
+/**
+ * 色温/色调 → RGB 白平衡增益。
+ * 基于 Tanner Helland 的色温近似算法（g 归一化为 1）。
+ */
+object ColorTemperature {
+
+    /** 开尔文色温 → 归一化 RGB 增益 */
+    fun kelvinToRgb(kelvin: Float): FloatArray {
+        val t = kelvin.coerceIn(1000f, 40000f) / 100f
+        val r: Float = if (t <= 66f) {
+            255f
+        } else {
+            (329.698727446 * (t - 60.0).pow(-0.1332047592)).toFloat()
+        }
+        val g: Float = if (t <= 66f) {
+            (99.4708025861 * ln(t.toDouble()) - 161.1195681661).toFloat()
+        } else {
+            (288.1221695283 * (t - 60.0).pow(-0.0755148492)).toFloat()
+        }
+        val b: Float = when {
+            t >= 66f -> 255f
+            t <= 19f -> 0f
+            else -> (138.5177312231 * ln((t - 10.0).toDouble()) - 305.0447927307).toFloat()
+        }
+        val max = maxOf(r, g, b, 1f)
+        return floatArrayOf((r / max).coerceIn(0f, 1f), (g / max).coerceIn(0f, 1f), (b / max).coerceIn(0f, 1f))
+    }
+
+    /**
+     * 色温偏移(-1..1) → 目标开尔文（0 = 5500K，正值更暖/低开尔文，对齐 Lightroom）；
+     * 色调正值偏品红、负值偏绿。幅度为温和线性渐变。
+     */
+    private fun kelvinFor(temperature: Float): Float =
+        if (temperature >= 0f) {
+            (5500f * (1f - temperature * 0.45f)).coerceAtLeast(2000f)
+        } else {
+            (5500f * (1f + (-temperature) * 0.9f)).coerceAtMost(12000f)
+        }
+
+    fun gainsFor(temperature: Float, tint: Float): FloatArray {
+        // 正值 = 更暖（低开尔文），对齐 Lightroom
+        val kelvin = kelvinFor(temperature)
+        val (r, g, b) = kelvinToRgb(kelvin)
+        // 正值 = 偏品红，负值 = 偏绿（对齐 Lightroom，系数温和）
+        val gTint = 2f.pow(-tint * 0.3f)
+        val rbTint = 2f.pow(tint * 0.15f)
+        return floatArrayOf(r * rbTint, g * gTint, b * rbTint)
+    }
+
+    /**
+     * 相对白平衡增益：以 5500K 为基准，返回相对原值的比例。
+     * 温度=0、色调=0 时恒为 (1,1,1)——叠加在相机白平衡上时不会跳变。
+     */
+    fun relativeGains(temperature: Float, tint: Float): FloatArray {
+        val base = kelvinToRgb(5500f)
+        // 正值 = 更暖（低开尔文），对齐 Lightroom
+        val kelvin = kelvinFor(temperature)
+        val (r, g, b) = kelvinToRgb(kelvin)
+        // 正值 = 偏品红，负值 = 偏绿（对齐 Lightroom，系数温和）
+        val gTint = 2f.pow(-tint * 0.3f)
+        val rbTint = 2f.pow(tint * 0.15f)
+        return floatArrayOf(
+            (r / base[0]) * rbTint,
+            (g / base[1]) * gTint,
+            (b / base[2]) * rbTint,
+        )
+    }
+}

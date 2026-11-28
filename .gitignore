@@ -1,0 +1,21 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+app/build
+
+# Kotlin 构建缓存（可能包含本机路径）
+.kotlin/
+
+# 签名与密钥文件，避免误提交
+*.jks
+*.keystore
+keystore.properties
+*.pem
+.env
+*.log
