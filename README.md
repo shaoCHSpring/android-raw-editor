@@ -2,7 +2,7 @@
 
 **在手机上直接处理佳能 CR2 / CR3 的 RAW 文件：真正的传感器数据解码、16bit 色调处理、全尺寸导出 JPEG / PNG。**
 
-当前版本 **1.0.13**（versionCode 13） · 包名 `com.raweditor.app` · Android 8.0+（API 26） · arm64-v8a / x86_64 · Kotlin + Jetpack Compose + NDK + LibRaw 0.21.3
+当前版本 **1.1.0**（versionCode 14） · 包名 `com.raweditor.app` · Android 8.0+（API 26） · arm64-v8a / x86_64 · Kotlin + Jetpack Compose + NDK + LibRaw 0.21.3
 
 很多 Android 相册和社交软件只能读取相机内嵌的 JPEG 预览，或者根本不认识 CR2/CR3。这个应用把 LibRaw 编译进 APK，在设备本地完成 `open/unpack` → 去马赛克 → 相机矩阵 / 白平衡 → 高光恢复，再把 16bit 数据交给 Kotlin 色调管线，最后按全尺寸导出成片。
 
@@ -642,10 +642,11 @@ MIT 仅覆盖本仓库中的应用层代码（Kotlin / Jetpack Compose、JNI 桥
 
 ## 版本历史
 
-> 规则：每次功能调整版本号 +0.0.1。
+> 版本号遵循语义化版本；1.0.x 为公开发布前的开发迭代，1.1.0 为首个公开版本。
 
 | 版本 | 更新内容 |
 | --- | --- |
+| 1.1.0 | 首个公开版本：功能与 1.0.13 一致；补齐 README、MIT 许可与开源发布整理，作为项目的首个公开基线 |
 | 1.0.13 | 全新图标：采用 PSD 设计稿（深藏青底 + 蓝色 RAW 字样，字母居中、适配防裁剪安全区） |
 | 1.0.12 | 图标字标微调：字母精确居中、笔画更细、方头硬朗造型 |
 | 1.0.11 | 图标配色改为深蓝底 + 浅蓝 "RAW" 字标 |

@@ -12,8 +12,8 @@ android {
         applicationId = "com.raweditor.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.0.13"
+        versionCode = 14
+        versionName = "1.1.0"
 
         // 真机 + 模拟器即可；如需老款 32 位设备，加入 "armeabi-v7a"
         ndk {
