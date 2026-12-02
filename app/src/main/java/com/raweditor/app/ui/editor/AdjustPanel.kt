@@ -32,6 +32,12 @@ fun AdjustPanel(
         SliderRow("阴影", params.shadows, -1f..1f) { v -> onParam { it.copy(shadows = v) } }
         SliderRow("白色", params.whites, -1f..1f) { v -> onParam { it.copy(whites = v) } }
         SliderRow("黑色", params.blacks, -1f..1f) { v -> onParam { it.copy(blacks = v) } }
+        Text(
+            "白平衡",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
         SliderRow(
             "色温", params.temperature, -1f..1f,
             "${params.temperatureKelvin().roundToInt()}K",
@@ -46,6 +52,12 @@ fun AdjustPanel(
                 if (abs(params.tint) < 0.04f) onParam { it.copy(tint = 0f) }
             },
         ) { v -> onParam { it.copy(tint = v) } }
+        Text(
+            "色调：左偏绿 · 右偏品红；松手靠近 0 自动归零",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        )
         SliderRow("自然饱和度", params.vibrance, -1f..1f) { v -> onParam { it.copy(vibrance = v) } }
         SliderRow("饱和度", params.saturation, -1f..1f) { v -> onParam { it.copy(saturation = v) } }
         Text(

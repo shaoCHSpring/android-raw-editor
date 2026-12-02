@@ -1,5 +1,6 @@
 package com.raweditor.app.processing
 
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 
@@ -33,22 +34,31 @@ object ColorTemperature {
 
     /**
      * 色温偏移(-1..1) → 目标开尔文（0 = 5500K，正值更暖/低开尔文，对齐 Lightroom）；
-     * 色调正值偏品红、负值偏绿。幅度为温和线性渐变。
+     * 前段平缓、两端加速（easeWb），幅度温和。
      */
-    private fun kelvinFor(temperature: Float): Float =
-        if (temperature >= 0f) {
-            (5500f * (1f - temperature * 0.45f)).coerceAtLeast(2000f)
+    private fun kelvinFor(temperature: Float): Float {
+        val e = easeWb(temperature)
+        return if (temperature >= 0f) {
+            (5500f * (1f - e * 0.40f)).coerceAtLeast(2000f)
         } else {
-            (5500f * (1f + (-temperature) * 0.9f)).coerceAtMost(12000f)
+            (5500f * (1f + e * 0.60f)).coerceAtMost(12000f)
         }
+    }
+
+    /** 白平衡滑杆手感曲线：中段按 45% 斜率响应（不灵敏），两端逐渐加速到全幅 */
+    private fun easeWb(v: Float): Float = abs(v) * (0.45f + 0.55f * abs(v))
+
+    /** 色调偏移(-1..1) → 带符号的缓动值（前段平缓，对齐 Lightroom） */
+    private fun easeTint(t: Float): Float = t * (0.45f + 0.55f * abs(t))
 
     fun gainsFor(temperature: Float, tint: Float): FloatArray {
         // 正值 = 更暖（低开尔文），对齐 Lightroom
         val kelvin = kelvinFor(temperature)
         val (r, g, b) = kelvinToRgb(kelvin)
         // 正值 = 偏品红，负值 = 偏绿（对齐 Lightroom，系数温和）
-        val gTint = 2f.pow(-tint * 0.3f)
-        val rbTint = 2f.pow(tint * 0.15f)
+        val et = easeTint(tint)
+        val gTint = 2f.pow(-et * 0.2f)
+        val rbTint = 2f.pow(et * 0.1f)
         return floatArrayOf(r * rbTint, g * gTint, b * rbTint)
     }
 
@@ -62,8 +72,9 @@ object ColorTemperature {
         val kelvin = kelvinFor(temperature)
         val (r, g, b) = kelvinToRgb(kelvin)
         // 正值 = 偏品红，负值 = 偏绿（对齐 Lightroom，系数温和）
-        val gTint = 2f.pow(-tint * 0.3f)
-        val rbTint = 2f.pow(tint * 0.15f)
+        val et = easeTint(tint)
+        val gTint = 2f.pow(-et * 0.2f)
+        val rbTint = 2f.pow(et * 0.1f)
         return floatArrayOf(
             (r / base[0]) * rbTint,
             (g / base[1]) * gTint,

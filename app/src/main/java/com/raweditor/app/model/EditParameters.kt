@@ -64,6 +64,9 @@ data class EditParameters(
 ) {
     companion object {
         val defaultCurvePoints = listOf(CurvePoint(0f, 0f), CurvePoint(1f, 1f))
+
+        /** 白平衡滑杆手感曲线：中段按 45% 斜率响应（不灵敏），两端逐渐加速到全幅 */
+        fun easeWb(v: Float): Float = abs(v) * (0.45f + 0.55f * abs(v))
     }
 
     /** 是否需要重跑 native 解码（只影响白平衡/高光恢复） */
@@ -87,12 +90,13 @@ data class EditParameters(
             curvePoints[0] == CurvePoint(0f, 0f) &&
             curvePoints[1] == CurvePoint(1f, 1f)
 
-    /** 色温偏移 → 目标开尔文色温（正值 = 更暖，线性渐变，幅度温和） */
+    /** 色温偏移 → 目标开尔文色温（正值 = 更暖；前段平缓、越往两头越有力，对齐 Lightroom 手感） */
     fun temperatureKelvin(): Float {
+        val e = easeWb(temperature)
         return if (temperature >= 0f) {
-            5500f * (1f - temperature * 0.45f)
+            5500f * (1f - e * 0.40f)
         } else {
-            5500f * (1f + (-temperature) * 0.9f)
+            5500f * (1f + e * 0.60f)
         }
     }
 }
