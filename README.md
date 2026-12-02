@@ -2,12 +2,11 @@
 
 一个在 Android 手机上离线处理佳能 RAW 的应用：用 **LibRaw** 真正解码 CR2 / CR3，按 16bit 管线调色，再导出全尺寸 JPEG/PNG。基于 Kotlin、Jetpack Compose 和 NDK 构建。
 
-- 当前源码：**1.1.1**
-- 预编译 APK：**1.1.0**（GitHub Release）
+- 当前版本：**1.1.1**（源码与预编译 APK 一致）
 - 系统要求：Android 8.0（API 26）及以上，arm64-v8a / x86_64
 - 许可：MIT（应用层代码）+ LibRaw LGPL 2.1 / CDDL 1.0
 
-[下载 APK](https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.0/CanonRawEditor-v1.1.0.apk) · [Release 页面](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.0) · [使用文档](docs/USAGE.md) · [构建文档](docs/BUILD.md)
+[下载 APK](https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.1/CanonRawEditor-v1.1.1.apk) · [Release 页面](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.1) · [使用文档](docs/USAGE.md) · [构建文档](docs/BUILD.md)
 
 ## 这个项目解决什么问题
 
@@ -38,7 +37,7 @@
 
 ### 直接安装 APK
 
-1. 从 [v1.1.0 Release](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.0) 下载 `CanonRawEditor-v1.1.0.apk`。
+1. 从 [v1.1.1 Release](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.1) 下载 `CanonRawEditor-v1.1.1.apk`。
 2. 在手机上允许“安装未知应用”（仅首次需要）。
 3. 打开 APK 安装。已签名，可直接覆盖同签名的旧版本；不同签名需先卸载。
 
@@ -46,19 +45,19 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | 1.1.0（versionCode 14） |
+| 版本 | 1.1.1（versionCode 15） |
 | 大小 | 10,132,642 bytes |
-| SHA-256 | `a28413a73c949da6d506e5fcc88ed5cf08830a1d4f3c9ad8ec3cde59fda050b2` |
+| SHA-256 | `72b4cf3773c6ec9affe6cd68164e7c250806b76709cf80beea992486081bc46c` |
 | ABI | arm64-v8a、x86_64 |
 | 最低系统 | Android 8.0（API 26） |
 
 ADB 安装：
 
 ```bash
-adb install CanonRawEditor-v1.1.0.apk
+adb install CanonRawEditor-v1.1.1.apk
 ```
 
-> Release 里的 APK 是 **1.1.0**；仓库源码已经是 **1.1.1**（白平衡手感改进）。1.1.1 的 APK 尚未构建/发布，需要时请从源码构建，见 [BUILD.md](docs/BUILD.md)。
+> 这个 APK 与当前源码同为 **1.1.1**；1.1.0 → 1.1.1 使用同一签名证书，可直接覆盖安装。版本说明见 [CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 快速上手
 

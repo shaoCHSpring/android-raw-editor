@@ -90,7 +90,7 @@ Android/data/com.raweditor.app/files/Pictures/CanonRawEditor/
 - APK 只包含 `arm64-v8a` 和 `x86_64`，32 位手机无法安装；
 - 系统要求 Android 8.0（API 26）及以上；
 - 如果之前装过不同签名的同包名版本，需要先卸载；
-- 从 GitHub Release 下载的 `CanonRawEditor-v1.1.0.apk` 已签名，可直接安装；自己构建的 release 包默认未签名，不能直接安装。
+- 从 GitHub Release 下载的 `CanonRawEditor-v1.1.1.apk` 已签名，可直接安装；自己构建的 release 包默认未签名，不能直接安装。
 
 构建与签名见 [BUILD.md](BUILD.md)。
 

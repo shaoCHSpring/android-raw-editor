@@ -4,33 +4,33 @@
 
 ## 直接下载 APK
 
-如果只是想安装使用，不需要编译。当前 GitHub Release 提供 **v1.1.0** 的已签名 APK：
+如果只是想安装使用，不需要编译。当前 GitHub Release 提供 **v1.1.1** 的已签名 APK：
 
-- [下载 CanonRawEditor-v1.1.0.apk](https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.0/CanonRawEditor-v1.1.0.apk)
-- [Release 页面](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.0)
+- [下载 CanonRawEditor-v1.1.1.apk](https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.1/CanonRawEditor-v1.1.1.apk)
+- [Release 页面](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.1)
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | 1.1.0（versionCode 14） |
+| 版本 | 1.1.1（versionCode 15） |
 | 大小 | 10,132,642 字节（约 9.7 MiB） |
 | 系统 | Android 8.0（API 26）及以上 |
 | ABI | `arm64-v8a` 真机、`x86_64` 模拟器；不含 32 位 |
 | 签名 | APK Signature Scheme v2/v3 |
-| APK SHA-256 | `a28413a73c949da6d506e5fcc88ed5cf08830a1d4f3c9ad8ec3cde59fda050b2` |
+| APK SHA-256 | `72b4cf3773c6ec9affe6cd68164e7c250806b76709cf80beea992486081bc46c` |
 | 证书 SHA-256 | `F3:54:C4:7D:0B:A8:B9:14:27:C1:D4:B6:74:50:9D:91:40:80:EE:D1:ED:E1:97:17:47:B1:27:BC:57:26:CD:0B` |
 
-> 当前源码版本为 **1.1.1**（白平衡滑杆手感改进），尚未单独构建 APK。上面的 v1.1.0 APK 仍可安装；自行构建 1.1.1 的步骤见下文。
+> 当前源码与 Release APK 同为 **1.1.1**。1.1.0 → 1.1.1 使用同一签名证书，可直接覆盖安装；自行构建 1.1.1 的步骤见下文。
 
 安装：下载后把文件传到手机，用文件管理器打开；首次安装需允许“安装未知应用”。也可以用 ADB：
 
 ```bash
-adb install -r CanonRawEditor-v1.1.0.apk
+adb install -r CanonRawEditor-v1.1.1.apk
 ```
 
 Windows 上可校验下载：
 
 ```powershell
-certutil -hashfile CanonRawEditor-v1.1.0.apk SHA256
+certutil -hashfile CanonRawEditor-v1.1.1.apk SHA256
 ```
 
 > 后续版本升级必须使用同一签名证书；keystore 不随仓库分发，请自行备份。
