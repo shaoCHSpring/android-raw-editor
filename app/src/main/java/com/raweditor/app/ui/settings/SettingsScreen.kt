@@ -3,7 +3,7 @@ package com.raweditor.app.ui.settings
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
+import com.raweditor.app.ui.components.ChoiceBar
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -22,7 +22,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -79,23 +78,17 @@ fun SettingsScreen(
         ) {
             SectionTitle("外观")
             SettingsCard {
-                ThemeMode.entries.forEach { mode ->
-                    RadioRow(
-                        selected = settings.themeMode == mode,
-                        label = mode.label,
-                        onClick = { onThemeMode(mode) },
-                    )
+                Column(Modifier.padding(12.dp)) {
+                    ChoiceBar(ThemeMode.entries, settings.themeMode, { it.label }, onSelect = onThemeMode)
                 }
             }
 
-            SectionTitle("导出")
+            SectionTitle("默认导出设置")
             SettingsCard {
-                ExportFormat.entries.forEach { f ->
-                    RadioRow(
-                        selected = settings.exportFormat == f,
-                        label = f.label,
-                        onClick = { onExportFormat(f) },
-                    )
+                Column(Modifier.padding(12.dp)) {
+                    ChoiceBar(ExportFormat.entries, settings.exportFormat, { it.name.uppercase() }, onSelect = onExportFormat)
+                    Text(settings.exportFormat.label, Modifier.padding(start = 4.dp, top = 10.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (settings.exportFormat == ExportFormat.Jpeg) {
                     var quality by remember(settings.exportQuality) {
@@ -120,7 +113,7 @@ fun SettingsScreen(
             SettingsCard {
                 InfoRow("照片数量", "$photoCount 张")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                InfoRow("占用空间", formatBytes(totalBytes))
+                InfoRow("原片大小", formatBytes(totalBytes))
             }
 
             SectionTitle("关于")
@@ -145,7 +138,7 @@ fun SettingsScreen(
 private fun SectionTitle(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp),
     )
@@ -165,23 +158,6 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-@Composable
-private fun RadioRow(selected: Boolean, label: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Text(
-            label,
-            Modifier.padding(start = 8.dp),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-    }
-}
 
 @Composable
 private fun InfoRow(label: String, value: String) {

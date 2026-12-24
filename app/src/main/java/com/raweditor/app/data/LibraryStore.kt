@@ -52,7 +52,9 @@ class LibraryStore(private val context: Context) {
             targets
         }
         withContext(Dispatchers.IO) {
+            val edits = PhotoEdits(context)
             toDelete.forEach { p ->
+                edits.remove(p.id)
                 runCatching { File(p.storedPath).delete() }
                 p.thumbPath?.let { runCatching { File(it).delete() } }
             }

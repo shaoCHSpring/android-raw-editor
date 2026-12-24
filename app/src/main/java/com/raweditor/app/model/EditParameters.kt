@@ -25,6 +25,7 @@ data class CropState(
     val flipV: Boolean = false,
     /** 裁剪区域，相对原图坐标（0..1）；null 表示不裁剪 */
     val rect: CropRect? = null,
+    val aspect: CropAspect = CropAspect.Free,
 ) {
     val isDefault: Boolean
         get() = quarterTurns == 0 && !flipH && !flipV && rect == null

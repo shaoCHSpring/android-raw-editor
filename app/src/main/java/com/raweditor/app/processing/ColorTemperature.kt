@@ -81,4 +81,10 @@ object ColorTemperature {
             (b / base[2]) * rbTint,
         )
     }
+
+    /** 相机实际增益已按同一尺度归一化。G1 和 G2 同步调节，保留原始比例。 */
+    fun cameraGains(base: FloatArray, temperature: Float, tint: Float): FloatArray {
+        val rel = relativeGains(temperature, tint)
+        return floatArrayOf(base[0] * rel[0], base[1] * rel[1], base[2] * rel[2], base[3] * rel[1])
+    }
 }

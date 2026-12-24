@@ -14,44 +14,29 @@ import kotlin.math.roundToInt
 /**
  * 16bit 色调处理管线。
  *
- * 处理顺序（类似 Lightroom）：
- * 白平衡(在 native 完成) → 曝光 → 对比度 → 高光/阴影 → 白色/黑色 → 色调曲线 → 自然饱和度/饱和度。
- *
- * 前六步合成一条 65536 项 LUT，单通道查表，速度快；
- * 饱和度需要逐像素计算，单独做第二趟。
+ * 预览和导出共用行处理器。阴影按亮度同比例调整 RGB，避免把黑色抬成灰色。
  */
 object ToneProcessor {
 
     /** 对 16bit 交织 RGB 数据（0..65535）应用色调参数，返回新数组 */
     suspend fun apply(src: IntArray, width: Int, height: Int, p: EditParameters): IntArray {
-        if (p.isToneNeutral) return src
-        val lut = buildLut(p)
-        var buf = applyLutParallel(src, width, height, lut)
-        if (p.vibrance != 0f || p.saturation != 0f) {
-            buf = applySaturationParallel(buf, width, height, p.vibrance, p.saturation)
-        }
-        return buf
+        val tone = prepare(p) ?: return src
+        return src.copyOf().also { processRows(it, width, height, tone) }
     }
 
-    /**
-     * 就地应用色调参数（导出大图用，省去一份全尺寸副本的内存）。
-     * LUT 与饱和度都是逐像素独立运算，原地写回安全。
-     */
     suspend fun applyInPlace(src: IntArray, width: Int, height: Int, p: EditParameters) {
-        if (p.isToneNeutral) return
-        val lut = buildLut(p)
-        applyLutInPlace(src, width, height, lut)
-        if (p.vibrance != 0f || p.saturation != 0f) {
-            applySaturationInPlace(src, width, height, p.vibrance, p.saturation)
-        }
+        val tone = prepare(p) ?: return
+        processRows(src, width, height, tone)
     }
 
-    /**
-     * 行级色调处理器：导出时与 processRows 配合，逐行带处理，
-     * 避免整幅 16bit 数组驻留内存。
-     * prepare() 返回 null 表示参数完全中性，无需任何处理。
-     */
+    private suspend fun processRows(src: IntArray, width: Int, height: Int, tone: RowTone) = coroutineScope {
+        splitRows(height).map { (from, to) ->
+            launch(Dispatchers.Default) { tone.apply(src, from * width * 3, (to - from) * width) }
+        }.joinAll()
+    }
+
     class RowTone(
+        private val shadows: FloatArray?,
         private val lut: IntArray?,
         private val vibrance: Float,
         private val saturation: Float,
@@ -63,6 +48,23 @@ object ToneProcessor {
                 while (i < end) {
                     row[i] = lut[row[i]]
                     i++
+                }
+            }
+            if (shadows != null) {
+                var i = offset
+                val end = offset + pixels * 3
+                while (i < end) {
+                    val r = row[i]
+                    val g = row[i + 1]
+                    val b = row[i + 2]
+                    val y = (54 * r + 183 * g + 19 * b) ushr 8
+                    if (y < shadows.size) {
+                        val gain = minOf(shadows[y], 65535f / maxOf(1, r, g, b))
+                        row[i] = (r * gain).roundToInt()
+                        row[i + 1] = (g * gain).roundToInt()
+                        row[i + 2] = (b * gain).roundToInt()
+                    }
+                    i += 3
                 }
             }
             if (vibrance != 0f || saturation != 0f) {
@@ -94,11 +96,14 @@ object ToneProcessor {
     /** 为给定参数准备行级处理器（isToneNeutral 时返回 null）。 */
     suspend fun prepare(p: EditParameters): RowTone? {
         if (p.isToneNeutral) return null
-        val lut = buildLut(p)
-        if (p.vibrance == 0f && p.saturation == 0f) {
-            return RowTone(lut, 0f, 0f)
+        val lut = if (p.exposure != 0f || p.contrast != 0f || p.highlights != 0f ||
+            p.whites != 0f || p.blacks != 0f || !p.isDefaultCurve) buildLut(p) else null
+        // 黑点固定，至 50% 亮度平滑衰减到单位增益，斜率也回到零。
+        val shadows = if (p.shadows == 0f) null else FloatArray(32768) { i ->
+            val weight = 1.0 - i / 32768.0
+            2.0.pow(p.shadows * 1.35 * weight * weight).toFloat()
         }
-        return RowTone(lut, p.vibrance, p.saturation)
+        return RowTone(shadows, lut, p.vibrance, p.saturation)
     }
 
     // ---------------- LUT ----------------
@@ -115,18 +120,17 @@ object ToneProcessor {
         }
         // 正值提亮高光、负值压暗（手机修图习惯）
         val hlPow = 2.0.pow((-p.highlights * 0.9).toDouble())
-        val shPow = 2.0.pow((p.shadows * 0.9).toDouble())
         // 白色点↑提亮、黑色点↑压暗
         val wbPow = 2.0.pow(((p.blacks - p.whites) * 0.6).toDouble())
 
         for (i in 0 until 65536) {
             var v = i / 65535.0 * exposureGain
             v = 0.5 + (v - 0.5) * contrastFactor
-            // 高光/阴影分段处理，中点附近平滑过渡
-            val tHi = smoothstep(0.45, 0.55, v)
-            val vHi = 0.5 + (v - 0.5).coerceAtLeast(0.0).pow(hlPow)
-            val vLo = 0.5 - (0.5 - v).coerceAtLeast(0.0).pow(shPow)
-            v = (1.0 - tHi) * vLo + tHi * vHi
+            // 只在高光参数非零时改变上半段；中性时保持恒等映射。
+            if (p.highlights != 0f && v > 0.5) {
+                val hi = 0.5 + (v - 0.5).pow(hlPow)
+                v += smoothstep(0.5, 0.55, v) * (hi - v)
+            }
             // 白色/黑色点
             v = v.coerceIn(0.0, 1.0).pow(wbPow)
             // 色调曲线
@@ -210,122 +214,6 @@ object ToneProcessor {
     }
 
     // ---------------- 并行执行 ----------------
-
-    private suspend fun applyLutParallel(
-        src: IntArray,
-        width: Int,
-        height: Int,
-        lut: IntArray,
-    ): IntArray = coroutineScope {
-        val dst = IntArray(src.size)
-        val rowBytes = width * 3
-        val jobs = splitRows(height).map { (from, to) ->
-            launch(Dispatchers.Default) {
-                val start = from * rowBytes
-                val end = to * rowBytes
-                for (i in start until end) dst[i] = lut[src[i]]
-            }
-        }
-        jobs.joinAll()
-        dst
-    }
-
-    private suspend fun applyLutInPlace(
-        src: IntArray,
-        width: Int,
-        height: Int,
-        lut: IntArray,
-    ) = coroutineScope {
-        val rowBytes = width * 3
-        val jobs = splitRows(height).map { (from, to) ->
-            launch(Dispatchers.Default) {
-                val start = from * rowBytes
-                val end = to * rowBytes
-                for (i in start until end) src[i] = lut[src[i]]
-            }
-        }
-        jobs.joinAll()
-    }
-
-    private suspend fun applySaturationParallel(
-        src: IntArray,
-        width: Int,
-        height: Int,
-        vibrance: Float,
-        saturation: Float,
-    ): IntArray = coroutineScope {
-        val dst = IntArray(src.size)
-        val jobs = splitRows(height).map { (from, to) ->
-            launch(Dispatchers.Default) {
-                val start = from * width * 3
-                val end = to * width * 3
-                var i = start
-                while (i < end) {
-                    val r = src[i] / 65535f
-                    val g = src[i + 1] / 65535f
-                    val b = src[i + 2] / 65535f
-                    val mx = maxOf(r, g, b)
-                    val mn = minOf(r, g, b)
-                    val s = if (mx > 0f) (mx - mn) / mx else 0f
-                    // 自然饱和度：对低饱和度像素作用更强
-                    val factor = (1f + vibrance * (1f - s)) * (1f + saturation)
-                    if (factor != 1f) {
-                        val avg = (r + g + b) / 3f
-                        val rr = r + (r - avg) * factor
-                        val gg = g + (g - avg) * factor
-                        val bb = b + (b - avg) * factor
-                        dst[i] = (rr * 65535f).roundToInt().coerceIn(0, 65535)
-                        dst[i + 1] = (gg * 65535f).roundToInt().coerceIn(0, 65535)
-                        dst[i + 2] = (bb * 65535f).roundToInt().coerceIn(0, 65535)
-                    } else {
-                        dst[i] = src[i]
-                        dst[i + 1] = src[i + 1]
-                        dst[i + 2] = src[i + 2]
-                    }
-                    i += 3
-                }
-            }
-        }
-        jobs.joinAll()
-        dst
-    }
-
-    private suspend fun applySaturationInPlace(
-        src: IntArray,
-        width: Int,
-        height: Int,
-        vibrance: Float,
-        saturation: Float,
-    ) = coroutineScope {
-        val jobs = splitRows(height).map { (from, to) ->
-            launch(Dispatchers.Default) {
-                val start = from * width * 3
-                val end = to * width * 3
-                var i = start
-                while (i < end) {
-                    val r = src[i] / 65535f
-                    val g = src[i + 1] / 65535f
-                    val b = src[i + 2] / 65535f
-                    val mx = maxOf(r, g, b)
-                    val mn = minOf(r, g, b)
-                    val s = if (mx > 0f) (mx - mn) / mx else 0f
-                    // 自然饱和度：对低饱和度像素作用更强
-                    val factor = (1f + vibrance * (1f - s)) * (1f + saturation)
-                    if (factor != 1f) {
-                        val avg = (r + g + b) / 3f
-                        val rr = r + (r - avg) * factor
-                        val gg = g + (g - avg) * factor
-                        val bb = b + (b - avg) * factor
-                        src[i] = (rr * 65535f).roundToInt().coerceIn(0, 65535)
-                        src[i + 1] = (gg * 65535f).roundToInt().coerceIn(0, 65535)
-                        src[i + 2] = (bb * 65535f).roundToInt().coerceIn(0, 65535)
-                    }
-                    i += 3
-                }
-            }
-        }
-        jobs.joinAll()
-    }
 
     /** 把高度按 CPU 核数切成若干行区间 */
     private fun splitRows(height: Int): List<Pair<Int, Int>> {

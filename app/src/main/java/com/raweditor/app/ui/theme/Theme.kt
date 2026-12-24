@@ -11,38 +11,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 
-// ---------------- 深色 ----------------
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF6EC6FF),
-    onPrimary = Color(0xFF002029),
-    primaryContainer = Color(0xFF1E4E63),
-    onPrimaryContainer = Color(0xFFC9E7FF),
-    secondary = Color(0xFF9FB4C8),
-    background = Color(0xFF0F1114),
-    onBackground = Color(0xFFE8EAEE),
-    surface = Color(0xFF14171B),
-    onSurface = Color(0xFFE8EAEE),
-    surfaceVariant = Color(0xFF262B31),
-    onSurfaceVariant = Color(0xFFA8B3C0),
-    outline = Color(0xFF3C434C),
-    error = Color(0xFFFF8A80),
+    primary = Color(0xFF90DED1), onPrimary = Color(0xFF003731),
+    primaryContainer = Color(0xFF204C46), onPrimaryContainer = Color(0xFFB3F5E9),
+    secondaryContainer = Color(0xFF214B46), onSecondaryContainer = Color(0xFFBAF5E9),
+    background = Color(0xFF101112), onBackground = Color(0xFFF1F3F4),
+    surface = Color(0xFF1B1D1F), onSurface = Color(0xFFF1F3F4),
+    surfaceVariant = Color(0xFF292C2F), onSurfaceVariant = Color(0xFFBCC2C6),
+    surfaceContainerHigh = Color(0xFF25282B), surfaceContainerLow = Color(0xFF191B1D),
+    outline = Color(0xFF80878B), outlineVariant = Color(0xFF383D40),
 )
 
-// ---------------- 浅色 ----------------
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF00658F),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFC9E7FF),
-    onPrimaryContainer = Color(0xFF001E2F),
-    secondary = Color(0xFF4A6176),
-    background = Color(0xFFF6F8FA),
-    onBackground = Color(0xFF181C20),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF181C20),
-    surfaceVariant = Color(0xFFE7EBF0),
-    onSurfaceVariant = Color(0xFF5A6572),
-    outline = Color(0xFFC3CBD4),
-    error = Color(0xFFB3261E),
+    primary = Color(0xFF00695F), onPrimary = Color.White,
+    primaryContainer = Color(0xFFC1F0E6), onPrimaryContainer = Color(0xFF004D45),
+    secondaryContainer = Color(0xFFC1F0E6), onSecondaryContainer = Color(0xFF004D45),
+    background = Color(0xFFF3F5F6), onBackground = Color(0xFF191C1E),
+    surface = Color.White, onSurface = Color(0xFF191C1E),
+    surfaceVariant = Color(0xFFE6EAEC), onSurfaceVariant = Color(0xFF515A5F),
+    surfaceContainerHigh = Color.White, surfaceContainerLow = Color(0xFFF8FAFB),
+    outline = Color(0xFF757F84), outlineVariant = Color(0xFFD4DBDE),
 )
 
 private const val ANIM_MS = 180
@@ -51,7 +39,7 @@ private val animSpec = tween<androidx.compose.ui.graphics.Color>(ANIM_MS, easing
 
 /**
  * 应用主题：跟随系统 / 强制深色 / 强制浅色。
- * 切换主题时所有颜色平滑过渡（约 320ms）。
+ * 切换主题时所有颜色平滑过渡（约 180ms）。
  */
 @Composable
 fun RawEditorTheme(
@@ -74,38 +62,12 @@ fun RawEditorTheme(
     val outline by animateColorAsState(target.outline, animSpec, label = "outline")
     val error by animateColorAsState(target.error, animSpec, label = "error")
 
-    val scheme = if (darkTheme) {
-        darkColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = secondary,
-            background = background,
-            onBackground = onBackground,
-            surface = surface,
-            onSurface = onSurface,
-            surfaceVariant = surfaceVariant,
-            onSurfaceVariant = onSurfaceVariant,
-            outline = outline,
-            error = error,
-        )
-    } else {
-        lightColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = secondary,
-            background = background,
-            onBackground = onBackground,
-            surface = surface,
-            onSurface = onSurface,
-            surfaceVariant = surfaceVariant,
-            onSurfaceVariant = onSurfaceVariant,
-            outline = outline,
-            error = error,
-        )
-    }
+    val scheme = target.copy(
+        primary = primary, onPrimary = onPrimary,
+        primaryContainer = primaryContainer, onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary, background = background, onBackground = onBackground,
+        surface = surface, onSurface = onSurface, surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant, outline = outline, error = error,
+    )
     MaterialTheme(colorScheme = scheme, content = content)
 }

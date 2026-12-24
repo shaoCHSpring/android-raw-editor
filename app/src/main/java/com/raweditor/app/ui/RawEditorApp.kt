@@ -1,6 +1,10 @@
 package com.raweditor.app.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -48,6 +52,15 @@ fun RawEditorApp() {
         ThemeMode.Dark -> true
     }
 
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
     RawEditorTheme(darkTheme = dark) {
         var route by remember { mutableStateOf<Route>(Route.Library) }
 

@@ -19,3 +19,7 @@ keystore.properties
 *.pem
 .env
 *.log
+/输出/
+*.apk
+*.p12
+*.pfx

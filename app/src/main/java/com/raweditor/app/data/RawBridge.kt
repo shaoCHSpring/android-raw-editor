@@ -51,7 +51,7 @@ object RawBridge {
     /** 释放句柄对应的解码结果（不关闭文件句柄） */
     external fun nativeFreeProcessed(handle: Long)
 
-    /** 读取相机记录的白平衡系数 [R, G, B, G2]。未记录时返回 1；失败返回 null。 */
+    /** 首次相机模式解码后读取实际白平衡增益 [R, G, B, G2]。 */
     external fun nativeGetCameraWb(handle: Long): FloatArray?
 
     /** 释放句柄 */

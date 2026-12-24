@@ -135,13 +135,19 @@ Java_com_raweditor_app_data_RawBridge_nativeProcessToBuffer(JNIEnv *env, jobject
     }
     g_lastError.clear();
 
-    jfloat mul[3] = {1.0f, 1.0f, 1.0f};
-    if (wbMul) env->GetFloatArrayRegion(wbMul, 0, 3, mul);
+    // 相机模式清除上次的手动增益；手动模式保留 Bayer 的两路绿色。
+    jfloat mul[4] = {};
+    if (!useCameraWb) {
+        if (!wbMul || env->GetArrayLength(wbMul) != 4) {
+            setError("白平衡需要四通道增益");
+            return nullptr;
+        }
+        env->GetFloatArrayRegion(wbMul, 0, 4, mul);
+    }
 
     raw->imgdata.params.use_camera_wb = useCameraWb ? 1 : 0;
     raw->imgdata.params.use_camera_matrix = 1;
-    for (int c = 0; c < 3; c++) raw->imgdata.params.user_mul[c] = mul[c];
-    raw->imgdata.params.user_mul[3] = 1.0f;
+    for (int c = 0; c < 4; c++) raw->imgdata.params.user_mul[c] = mul[c];
     raw->imgdata.params.half_size = halfSize ? 1 : 0;
     raw->imgdata.params.highlight = highlight;
     raw->imgdata.params.output_color = 1; // sRGB
@@ -227,7 +233,7 @@ Java_com_raweditor_app_data_RawBridge_nativeFreeProcessed(JNIEnv *, jobject, jlo
 
 // ------------------------------------------------------------
 // ------------------------------------------------------------
-// nativeGetCameraWb: 相机白平衡系数 [R,G,B,G2]（未记录时为 1）
+// 相机模式首次处理后读取实际应用的增益，含 LibRaw 的自动回退。
 // ------------------------------------------------------------
 JNIEXPORT jfloatArray JNICALL
 Java_com_raweditor_app_data_RawBridge_nativeGetCameraWb(JNIEnv *env, jobject, jlong handle) {
@@ -238,8 +244,8 @@ Java_com_raweditor_app_data_RawBridge_nativeGetCameraWb(JNIEnv *env, jobject, jl
     }
     jfloat out[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     for (int c = 0; c < 4; c++) {
-        const float m = raw->imgdata.color.cam_mul[c];
-        if (m > 0.0f) out[c] = m;
+        const float m = raw->imgdata.color.pre_mul[c];
+        out[c] = m > 0.0f ? m : (c == 3 ? out[1] : 1.0f);
     }
     jfloatArray arr = env->NewFloatArray(4);
     if (arr) env->SetFloatArrayRegion(arr, 0, 4, out);

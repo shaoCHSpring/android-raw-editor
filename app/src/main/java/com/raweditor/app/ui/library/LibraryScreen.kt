@@ -7,7 +7,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Button
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +52,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,7 +79,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +119,10 @@ fun LibraryScreen(
         }
     }
 
+    val photos = remember(state.index.photos, state.selectedGroup) { state.visiblePhotos }
+    val importPhotos: () -> Unit = { picker.launch(arrayOf("*/*")) }
+    BackHandler(enabled = state.selection.isNotEmpty()) { viewModel.clearSelection() }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -113,6 +131,7 @@ fun LibraryScreen(
                     Text(
                         if (state.selection.isEmpty()) "照片库"
                         else "已选 ${state.selection.size} 张",
+                        fontWeight = FontWeight.SemiBold,
                     )
                 },
                 actions = {
@@ -133,10 +152,14 @@ fun LibraryScreen(
             )
         },
         floatingActionButton = {
-            if (state.selection.isEmpty()) {
-                FloatingActionButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                    Icon(Icons.Filled.Add, contentDescription = "导入照片")
-                }
+            if (state.selection.isEmpty() && photos.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = importPhotos,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(Icons.Filled.Add, null) },
+                    text = { Text("导入照片") },
+                )
             }
         },
         bottomBar = {
@@ -155,19 +178,29 @@ fun LibraryScreen(
                 selected = state.selectedGroup,
                 onSelect = viewModel::selectGroup,
             )
+            if (photos.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("${photos.size} 张照片", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.weight(1f))
+                    Text(if (state.selection.isEmpty()) "长按多选" else "轻触照片切换选择",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Box(Modifier.fillMaxSize()) {
                 when {
                     state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    state.visiblePhotos.isEmpty() -> EmptyState(
+                    photos.isEmpty() -> EmptyState(
+                        all = state.selectedGroup == GROUP_ALL,
+                        onAction = if (state.selectedGroup == GROUP_ALL) importPhotos else ({ viewModel.selectGroup(GROUP_ALL) }),
                         modifier = Modifier.align(Alignment.Center),
                     )
                     else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        columns = GridCells.Adaptive(104.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(state.visiblePhotos, key = { it.id }) { photo ->
+                        items(photos, key = { it.id }) { photo ->
                             PhotoCell(
                                 photo = photo,
                                 selected = photo.id in state.selection,
@@ -209,7 +242,7 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("删除照片") },
-            text = { Text("确定删除选中的 ${state.selection.size} 张照片吗？原图文件会一起删除，不可恢复。") },
+            text = { Text("确定删除选中的 ${state.selection.size} 张照片吗？应用内副本将被永久删除，导入前的原文件不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteSelected()
@@ -290,29 +323,21 @@ private fun GroupChips(
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
-            selected = selected == GROUP_ALL,
-            onClick = { onSelect(GROUP_ALL) },
-            label = { Text("全部") },
-            modifier = Modifier.padding(end = 6.dp),
-        )
-        FilterChip(
-            selected = selected == GROUP_UNGROUPED,
-            onClick = { onSelect(GROUP_UNGROUPED) },
-            label = { Text("未分组") },
-            modifier = Modifier.padding(end = 6.dp),
-        )
-        groups.forEach { g ->
+        @Composable
+        fun group(id: String, title: String) {
             FilterChip(
-                selected = selected == g.id,
-                onClick = { onSelect(g.id) },
-                label = { Text(g.name) },
-                modifier = Modifier.padding(end = 6.dp),
+                selected = selected == id, onClick = { onSelect(id) },
+                label = { Text(title) }, shape = CircleShape,
+                modifier = Modifier.padding(end = 8.dp),
             )
         }
+        group(GROUP_ALL, "全部")
+        group(GROUP_UNGROUPED, "未分组")
+        groups.forEach { group(it.id, it.name) }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoCell(
     photo: LibraryPhoto,
@@ -331,14 +356,9 @@ private fun PhotoCell(
     Box(
         Modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .pointerInput(photo.id) {
-                detectTapGestures(
-                    onTap = { onClick() },
-                    onLongPress = { onLongClick() },
-                )
-            },
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "多选"),
     ) {
         val bmp = bitmap
         if (bmp != null) {
@@ -356,13 +376,23 @@ private fun PhotoCell(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        val format = photo.name.substringAfterLast('.', "").uppercase()
+        if (bmp != null && format.length in 2..5) {
+            Text(format, Modifier.align(Alignment.BottomStart).padding(6.dp)
+                .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+                color = Color.White, style = MaterialTheme.typography.labelSmall)
+        }
         if (selected) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0x334FC3F7))
-                    .border(2.dp, Color(0xFF4FC3F7), RoundedCornerShape(4.dp)),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                    .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)),
             )
+            Icon(Icons.Filled.Check, "已选择", Modifier.align(Alignment.TopEnd).padding(7.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape).size(24.dp).padding(3.dp),
+                tint = MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -371,7 +401,7 @@ private fun PhotoCell(
 private fun SelectionBar(count: Int, onMove: () -> Unit, onDelete: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("已选 $count 张", style = MaterialTheme.typography.bodyMedium)
@@ -385,19 +415,43 @@ private fun SelectionBar(count: Int, onMove: () -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState(modifier: Modifier = Modifier) {
-    Column(
-        modifier.padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("还没有照片", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "点右下角 + 一次导入多张 CR3 / CR2\n会按拍摄日期自动分组",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+private fun EmptyState(all: Boolean, onAction: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(132.dp, 104.dp)) {
+            val unit = size.width / 132f
+            fun p(x: Int, y: Int) = Offset(unit * x, unit * y)
+            val corner = CornerRadius(unit * 10)
+            rotate(-13f) {
+                drawRoundRect(colors.primary.copy(alpha = .18f), p(12, 12), Size(96*unit, 72*unit), corner)
+            }
+            rotate(7f) {
+                drawRoundRect(colors.primaryContainer, p(26, 16), Size(96*unit, 72*unit), corner)
+                drawCircle(colors.primary, 7*unit, p(95, 36))
+                drawPath(Path().apply {
+                    moveTo(36*unit, 74*unit)
+                    lineTo(61*unit, 42*unit)
+                    lineTo(80*unit, 64*unit)
+                    lineTo(94*unit, 52*unit)
+                    lineTo(112*unit, 74*unit)
+                    close()
+                }, colors.primary)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(if (all) "导入第一张 RAW 照片" else "这个分组还没有照片",
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(if (all) "支持多选 CR2、CR3，按拍摄日期自动分组" else "在全部照片中长按选择，再移入分组",
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
+        Button(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) {
+            if (all) {
+                Icon(Icons.Filled.Add, null)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(if (all) "导入照片" else "查看全部照片")
+        }
     }
 }
 

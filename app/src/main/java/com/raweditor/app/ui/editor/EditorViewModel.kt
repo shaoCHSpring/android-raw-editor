@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.raweditor.app.data.ExportFormat
 import com.raweditor.app.data.FileExporter
 import com.raweditor.app.data.LibraryPhoto
+import com.raweditor.app.data.PhotoEdits
 import com.raweditor.app.data.RawDecoder
 import com.raweditor.app.data.RawFileInfo
 import com.raweditor.app.model.EditParameters
@@ -57,6 +58,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     /** 待处理参数（合并式：只处理最新值） */
     private val pendingParams = MutableStateFlow<EditParameters?>(null)
 
+    private val edits = PhotoEdits(application)
+    private var photoId: String? = null
     private var decoder: RawDecoder? = null
     private var baseRgb16: IntArray? = null
 
@@ -85,6 +88,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun open(photo: LibraryPhoto) {
+        photoId = photo.id
         val version = ++openVersion
         baseRgb16 = null
         baseParams = null
@@ -95,8 +99,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             closeScope.launch { runCatching { old.close() } }
         }
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null, message = null) }
+            _state.value = EditorUiState(loading = true)
             try {
+                val p = withContext(Dispatchers.IO) { edits.read(photo.id) }
+                if (version != openVersion) return@launch
                 val d = RawDecoder.open(photo.storedPath)
                 if (version != openVersion) {
                     closeScope.launch { runCatching { d.close() } }
@@ -104,20 +110,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val info = d.info(photo.name)
                 decoder = d
-                camMul = d.cameraWb() ?: floatArrayOf(1f, 1f, 1f, 1f)
                 // 初始解码：半尺寸 + 相机白平衡 + 高光恢复模式 2
                 // libraw 输出已应用旋转标记（竖拍照片已直立、宽高已互换），以返回的真实尺寸为准
-                val img = d.process(
+                val initial = d.process(
                     halfSize = true,
                     useCameraWb = true,
-                    wbMul = floatArrayOf(1f, 1f, 1f),
-                    highlight = 2,
+                    wbMul = FloatArray(4),
+                    highlight = p.highlightRecovery,
+                )
+                val appliedWb = d.cameraWb() ?: error("读取白平衡失败")
+                if (version != openVersion) return@launch
+                camMul = appliedWb
+                val img = if (p.isWbNeutral) initial else d.process(
+                    halfSize = true, useCameraWb = false, wbMul = wbMulFor(p),
+                    highlight = p.highlightRecovery,
                 )
                 if (version != openVersion) return@launch
                 baseRgb16 = img.data
                 baseW = img.width
                 baseH = img.height
-                val p = EditParameters()
                 baseParams = p
                 val toned = ToneProcessor.apply(img.data, baseW, baseH, p)
                 val bmp = withContext(Dispatchers.Default) { rgb16ToBitmap(toned, baseW, baseH) }
@@ -142,10 +153,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 修改参数：立即更新 UI，处理交给合并式循环（拖动过程中持续出图） */
     fun setParam(transform: (EditParameters) -> EditParameters) {
+        val id = photoId ?: return
+        if (_state.value.loading || _state.value.info == null || _state.value.exporting) return
         val current = _state.value.params
         val next = transform(current)
         if (next == current) return
         _state.update { it.copy(params = next) }
+        edits.save(id, next)
         pendingParams.value = next
     }
 
@@ -190,30 +204,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val bmp = withContext(Dispatchers.Default) { rgb16ToBitmap(toned, baseW, baseH) }
         val hist = withContext(Dispatchers.Default) { Histogram.compute(toned, baseW, baseH) }
         if (version != openVersion) return
-        _state.update { it.copy(previewBitmap = bmp, histogram = hist, busyDecode = false) }
+        _state.update {
+            if (it.exporting || it.params.needsReDecode(p)) it.copy(busyDecode = false)
+            else it.copy(previewBitmap = bmp, histogram = hist, busyDecode = false)
+        }
     }
 
     /** 色温/色调作为相对相机白平衡的偏移，避免 0 位置跳变 */
-    private fun wbMulFor(p: EditParameters): FloatArray {
-        val rel = ColorTemperature.relativeGains(p.temperature, p.tint)
-        return floatArrayOf(
-            camMul[0] * rel[0],
-            camMul[1] * rel[1],
-            camMul[2] * rel[2],
-        )
-    }
+    private fun wbMulFor(p: EditParameters) =
+        ColorTemperature.cameraGains(camMul, p.temperature, p.tint)
 
     /** 导出全尺寸成片 */
     fun export(format: ExportFormat, quality: Int) {
         val st = _state.value
         if (st.exporting || st.info == null) return
+        val version = openVersion
         viewModelScope.launch {
             _state.update { it.copy(exporting = true, message = null) }
             try {
                 val d = decoder ?: error("文件未打开")
                 val info = st.info
                 val p = st.params
-                // 释放预览占用的内存，给全尺寸导出让路（之后参数再动会重新解码）
+                // 全尺寸导出期间释放预览，完成后重新请求当前参数的预览。
+                pendingParams.value = null
                 baseRgb16 = null
                 baseParams = null
                 _state.update { it.copy(previewBitmap = null, histogram = null) }
@@ -238,6 +251,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (e: Exception) {
                 _state.update { it.copy(exporting = false, message = "导出失败：${e.message}") }
+            } finally {
+                if (version == openVersion && _state.value.previewBitmap == null) {
+                    pendingParams.value = _state.value.params
+                }
             }
         }
     }

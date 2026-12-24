@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.key
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -29,7 +34,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,7 +69,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class EditorTab(val label: String) {
-    Adjust("调整"),
+    Adjust("光效"),
+    ColorTools("色彩"),
     Curves("曲线"),
     Crop("裁剪"),
 }
@@ -81,13 +86,15 @@ fun EditorScreen(
 ) {
     val state by viewModel.state.collectAsState()
     var tab by remember { mutableStateOf(EditorTab.Adjust) }
-    var aspect by remember { mutableStateOf(CropAspect.Free) }
+    val aspect = state.params.crop.aspect
     var showExport by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(true) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(photo.id) { viewModel.open(photo) }
     LaunchedEffect(state.message) {
         state.message?.let {
+            if (!state.exporting) showExport = false
             snackbarHostState.showSnackbar(it)
             viewModel.dismissMessage()
         }
@@ -111,32 +118,39 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = { viewModel.resetAll() }) { Text("重置") }
-                    IconButton(onClick = { showExport = true }) {
-                        Icon(Icons.Filled.Share, contentDescription = "导出")
+                    if (tab != EditorTab.Crop) {
+                        IconButton(onClick = { showInfo = !showInfo }) {
+                            Icon(Icons.Filled.Info, if (showInfo) "隐藏拍摄信息和直方图" else "显示拍摄信息和直方图",
+                                tint = if (showInfo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    TextButton(onClick = {
+                        viewModel.resetAll()
+                    }, enabled = !state.exporting && state.params != EditParameters()) { Text("重置") }
+                    Button(onClick = { showExport = true },
+                        enabled = state.info != null && !state.exporting && !state.loading && state.error == null,
+                        modifier = Modifier.padding(end = 8.dp)) { Text("导出") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // ---------------- 图像区 ----------------
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+        EditorLayout(Modifier.fillMaxSize().padding(padding), tab, preview = {
+            BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF111213)).clipToBounds()) {
                 when {
-                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
                     state.error != null -> Column(
-                        Modifier.align(Alignment.Center),
+                        Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             state.error.orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
+                            color = Color(0xFFFFB4AB),
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(24.dp),
                         )
-                        TextButton(onClick = onBack) { Text("返回") }
+                        TextButton(onClick = onBack) { Text("返回", color = Color.White) }
                     }
                     state.previewBitmap != null -> {
                         // 解码数据已直立（libraw 输出时应用了旋转标记），
@@ -171,13 +185,13 @@ fun EditorScreen(
                     }
                 }
                 // 直方图
-                state.histogram?.let {
+                if (showInfo && tab != EditorTab.Crop) state.histogram?.let {
                     HistogramView(
                         it,
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(12.dp)
-                            .size(width = 128.dp, height = 68.dp)
+                            .size(width = 108.dp, height = 56.dp)
                             .clip(RoundedCornerShape(4.dp)),
                     )
                 }
@@ -204,7 +218,7 @@ fun EditorScreen(
                     }
                 }
                 // 拍摄信息
-                state.info?.let { info ->
+                if (showInfo && tab != EditorTab.Crop) state.info?.let { info ->
                     val wText = if (info.flip and 4 != 0) "${info.height}×${info.width}" else "${info.width}×${info.height}"
                     Text(
                         "ISO ${info.iso}  ${info.shutterText}  ${info.focalText}  $wText",
@@ -213,49 +227,39 @@ fun EditorScreen(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(12.dp)
-                            .background(Color(0x66000000), RoundedCornerShape(4.dp))
+                            .background(Color(0xAA000000), RoundedCornerShape(4.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
             }
 
-            // ---------------- 底部面板 ----------------
-            Column(Modifier.fillMaxWidth()) {
-                if (tab == EditorTab.Crop) {
-                    CropToolbar(
-                        aspect = aspect,
-                        onAspect = { a ->
-                            aspect = a
-                            applyAspect(viewModel, a)
-                        },
-                        onRotate = {
-                            viewModel.setParam {
-                                it.copy(crop = it.crop.copy(quarterTurns = (it.crop.quarterTurns + 1) % 4))
-                            }
-                        },
-                        onFlipH = { viewModel.setParam { it.copy(crop = it.crop.copy(flipH = !it.crop.flipH)) } },
-                        onFlipV = { viewModel.setParam { it.copy(crop = it.crop.copy(flipV = !it.crop.flipV)) } },
-                        onReset = {
-                            aspect = CropAspect.Free
-                            viewModel.setParam { it.copy(crop = CropState()) }
-                        },
-                    )
-                }
-                TabRow(selectedTabIndex = tab.ordinal) {
+        }, tools = {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     EditorTab.entries.forEach { t ->
+                        val active = tab == t
                         Tab(
-                            selected = tab == t,
-                            onClick = { tab = t },
-                            text = { Text(t.label) },
-                        )
+                            selected = active, onClick = { tab = t },
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
+                            selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
+                                Text(t.label, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(232.dp)) {
+                Box(Modifier.fillMaxWidth().weight(1f)) {
                     when (tab) {
-                        EditorTab.Adjust -> AdjustPanel(
-                            params = state.params,
-                            onParam = viewModel::setParam,
-                        )
+                        EditorTab.Adjust, EditorTab.ColorTools -> key(tab) {
+                            AdjustPanel(
+                                params = state.params,
+                                color = tab == EditorTab.ColorTools,
+                                onParam = viewModel::setParam,
+                            )
+                        }
                         EditorTab.Curves -> CurvesEditor(
                             points = state.params.curvePoints,
                             onChange = { pts -> viewModel.setParam { it.copy(curvePoints = pts) } },
@@ -263,17 +267,33 @@ fun EditorScreen(
                                 viewModel.setParam { it.copy(curvePoints = EditParameters.defaultCurvePoints) }
                             },
                         )
-                        EditorTab.Crop -> Text(
-                            "在上方选择宽高比；拖动图片上的裁剪框移动，双指缩放调整大小",
-                            Modifier.align(Alignment.Center).padding(24.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
+                        EditorTab.Crop -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                            CropToolbar(
+                                aspect = aspect,
+                                onAspect = { a ->
+                                    applyAspect(viewModel, a)
+                                },
+                                onRotate = {
+                                    viewModel.setParam {
+                                        it.copy(crop = it.crop.copy(quarterTurns = (it.crop.quarterTurns + 1) % 4))
+                                    }
+                                },
+                                onFlipH = { viewModel.setParam { it.copy(crop = it.crop.copy(flipH = !it.crop.flipH)) } },
+                                onFlipV = { viewModel.setParam { it.copy(crop = it.crop.copy(flipV = !it.crop.flipV)) } },
+                                onReset = {
+                                    viewModel.setParam { it.copy(crop = CropState()) }
+                                },
+                            )
+                            Text("拖动裁剪框移动位置，双指缩放调整大小",
+                                Modifier.fillMaxWidth().padding(8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center)
+                        }
                     }
                 }
             }
-        }
+        })
     }
 
     if (showExport) {
@@ -284,6 +304,34 @@ fun EditorScreen(
             onExport = { f, q -> viewModel.export(f, q) },
             onDismiss = { showExport = false },
         )
+    }
+}
+
+@Composable
+private fun EditorLayout(
+    modifier: Modifier,
+    tab: EditorTab,
+    preview: @Composable () -> Unit,
+    tools: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        if (maxWidth >= 560.dp && maxWidth > maxHeight) {
+            val panelWidth = (maxWidth * .42f).coerceIn(284.dp, 400.dp)
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxHeight()) { preview() }
+                Surface(Modifier.width(panelWidth).fillMaxHeight(), content = tools)
+            }
+        } else {
+            val panelHeight = when (tab) {
+                EditorTab.Crop -> minOf(190.dp, maxHeight * .45f)
+                EditorTab.Curves -> minOf(330.dp, maxHeight * .49f)
+                else -> minOf(326.dp, maxHeight * .45f)
+            }
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { preview() }
+                Surface(Modifier.fillMaxWidth().height(panelHeight), content = tools)
+            }
+        }
     }
 }
 
@@ -311,11 +359,12 @@ private fun applyAspect(viewModel: EditorViewModel, a: CropAspect) {
     viewModel.setParam {
         it.copy(
             crop = if (ratio == null) {
-                it.crop.copy(rect = null)
+                it.crop.copy(rect = null, aspect = a)
             } else {
                 val w = if (ratio >= 1f) 1f else ratio
                 val h = if (ratio >= 1f) 1f / ratio else 1f
                 it.crop.copy(
+                    aspect = a,
                     rect = CropRect(
                         (1f - w) / 2f,
                         (1f - h) / 2f,
@@ -355,13 +404,12 @@ private fun CropToolbar(
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onRotate) { Text("旋转 90°") }
             TextButton(onClick = onFlipH) { Text("水平翻转") }
             TextButton(onClick = onFlipV) { Text("垂直翻转") }
-            Spacer(Modifier.weight(1f))
             TextButton(onClick = onReset) { Text("重置裁剪") }
         }
     }
