@@ -1,6 +1,16 @@
 package com.raweditor.app.ui
 
 import android.app.Activity
+import android.graphics.Bitmap
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
@@ -10,8 +20,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
@@ -35,10 +43,11 @@ import com.raweditor.app.ui.theme.RawEditorTheme
 private sealed interface Route {
     data object Library : Route
     data object Settings : Route
-    data class Editor(val photo: LibraryPhoto) : Route
+    data class Editor(val photo: LibraryPhoto, val thumb: Bitmap?) : Route
 }
 
 /** 应用根：照片库 ↔ 编辑器 ↔ 设置（带进出场过渡动画） */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun RawEditorApp() {
     val settingsVm: SettingsViewModel = viewModel()
@@ -64,55 +73,83 @@ fun RawEditorApp() {
     RawEditorTheme(darkTheme = dark) {
         var route by remember { mutableStateOf<Route>(Route.Library) }
 
-        // 系统返回（按键/边缘手势）：逐级返回上一页，不直接退出应用
-        BackHandler(enabled = route !is Route.Library) {
-            route = Route.Library
-        }
+        val grid = rememberLazyGridState()
+        val groups = rememberScrollState()
+        var lastPhoto by remember { mutableStateOf<Route.Editor?>(null) }
+        var gear by remember { mutableStateOf(TransformOrigin(1f, 0f)) }
+        val back: () -> Unit = { route = Route.Library }
+        BackHandler(enabled = route != Route.Library, onBack = back)
 
-        AnimatedContent(
-            targetState = route,
-            transitionSpec = {
-                val slide = tween<androidx.compose.ui.unit.IntOffset>(220, easing = FastOutSlowInEasing)
-                val fade = tween<Float>(220, easing = FastOutSlowInEasing)
-                if (targetState is Route.Library) {
-                    // 返回照片库：当前页向右滑出，照片库淡入
-                    (slideInHorizontally(slide) { -it / 3 } + fadeIn(fade)) togetherWith
-                        (slideOutHorizontally(slide) { it } + fadeOut(fade))
-                } else {
-                    // 进入子页（设置/编辑器）：从右侧滑入，照片库轻微左移淡出
-                    (slideInHorizontally(slide) { it } + fadeIn(fade)) togetherWith
-                        (slideOutHorizontally(slide) { -it / 3 } + fadeOut(fade))
+        SharedTransitionLayout {
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = {
+                    val timing = tween<Float>(270, easing = FastOutSlowInEasing)
+                    when {
+                        targetState == Route.Settings ->
+                            (scaleIn(timing, .18f, gear) + fadeIn(timing)) togetherWith fadeOut(timing)
+                        initialState == Route.Settings ->
+                            fadeIn(timing) togetherWith (scaleOut(timing, .18f, gear) + fadeOut(timing))
+                        else -> fadeIn(tween(280)) togetherWith fadeOut(tween(280))
+                    }.apply {
+                        targetContentZIndex = if (targetState == Route.Library) -1f else 1f
+                    }
+                },
+                label = "app_nav",
+            ) { r ->
+                val page = this
+                // 按照片 ID 匹配，使用网格与预览的真实布局边界，横竖屏共用。
+                val sharedPhoto: @Composable (String) -> Modifier = { id ->
+                    Modifier.sharedBounds(
+                        rememberSharedContentState("photo/$id"),
+                        animatedVisibilityScope = page,
+                        boundsTransform = { _, _ -> tween(320, easing = FastOutSlowInEasing) },
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                        enter = fadeIn(tween(200, delayMillis = 60)),
+                        exit = fadeOut(tween(200, delayMillis = 60)),
+                    )
                 }
-            },
-            label = "app_nav",
-        ) { r ->
-            when (r) {
-                is Route.Library -> LibraryScreen(
-                    viewModel = libraryVm,
-                    onOpen = { route = Route.Editor(it) },
-                    onOpenSettings = { route = Route.Settings },
-                )
-                is Route.Settings -> SettingsScreen(
-                    settings = settings,
-                    photoCount = libState.index.photos.size,
-                    totalBytes = libState.index.photos.sumOf { it.sizeBytes },
-                    onThemeMode = settingsVm::setThemeMode,
-                    onExportFormat = settingsVm::setExportFormat,
-                    onExportQuality = settingsVm::setExportQuality,
-                    onBack = { route = Route.Library },
-                )
-                is Route.Editor -> {
-                    val vm: EditorViewModel = viewModel(key = "editor_${r.photo.id}")
-                    EditorScreen(
-                        viewModel = vm,
-                        photo = r.photo,
-                        defaultFormat = settings.exportFormat,
-                        defaultQuality = settings.exportQuality,
-                        onBack = {
-                            route = Route.Library
-                            libraryVm.refresh()
+                when (r) {
+                    Route.Library -> LibraryScreen(
+                        viewModel = libraryVm,
+                        grid = grid,
+                        groupScroll = groups,
+                        sharedPhoto = sharedPhoto,
+                        returningId = lastPhoto?.photo?.id,
+                        returningThumb = lastPhoto?.thumb,
+                        onOpen = { photo, thumb ->
+                            if (route == Route.Library) {
+                                val editor = Route.Editor(photo, thumb)
+                                lastPhoto = editor
+                                route = editor
+                            }
+                        },
+                        onOpenSettings = { origin ->
+                            gear = origin
+                            route = Route.Settings
                         },
                     )
+                    Route.Settings -> SettingsScreen(
+                        settings = settings,
+                        photoCount = libState.index.photos.size,
+                        totalBytes = libState.index.photos.sumOf { it.sizeBytes },
+                        onThemeMode = settingsVm::setThemeMode,
+                        onExportFormat = settingsVm::setExportFormat,
+                        onExportQuality = settingsVm::setExportQuality,
+                        onBack = back,
+                    )
+                    is Route.Editor -> {
+                        val vm: EditorViewModel = viewModel(key = "editor_${r.photo.id}")
+                        EditorScreen(
+                            viewModel = vm,
+                            photo = r.photo,
+                            thumbnail = r.thumb,
+                            photoMotion = sharedPhoto(r.photo.id),
+                            defaultFormat = settings.exportFormat,
+                            defaultQuality = settings.exportQuality,
+                            onBack = back,
+                        )
+                    }
                 }
             }
         }

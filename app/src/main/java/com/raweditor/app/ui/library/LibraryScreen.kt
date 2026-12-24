@@ -1,6 +1,12 @@
 package com.raweditor.app.ui.library
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -94,10 +100,16 @@ import kotlinx.coroutines.withContext
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
-    onOpen: (LibraryPhoto) -> Unit,
-    onOpenSettings: () -> Unit,
+    grid: LazyGridState,
+    groupScroll: ScrollState,
+    sharedPhoto: @Composable (String) -> Modifier,
+    returningId: String?,
+    returningThumb: Bitmap?,
+    onOpen: (LibraryPhoto, Bitmap?) -> Unit,
+    onOpenSettings: (TransformOrigin) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
+    var origin by remember { mutableStateOf(TransformOrigin(1f, 0f)) }
     val snackbar = remember { SnackbarHostState() }
 
     var showCreateGroup by remember { mutableStateOf(false) }
@@ -136,7 +148,16 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (state.selection.isEmpty()) {
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(
+                            onClick = { onOpenSettings(origin) },
+                            modifier = Modifier.onGloballyPositioned { coords ->
+                                val root = coords.findRootCoordinates().size
+                                val center = coords.boundsInRoot().center
+                                if (root.width > 0 && root.height > 0) {
+                                    origin = TransformOrigin(center.x / root.width, center.y / root.height)
+                                }
+                            },
+                        ) {
                             Icon(Icons.Filled.Settings, contentDescription = "设置")
                         }
                         IconButton(onClick = { showManageGroups = true }) {
@@ -174,6 +195,7 @@ fun LibraryScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             GroupChips(
+                scroll = groupScroll,
                 groups = state.index.groups,
                 selected = state.selectedGroup,
                 onSelect = viewModel::selectGroup,
@@ -195,6 +217,7 @@ fun LibraryScreen(
                         modifier = Modifier.align(Alignment.Center),
                     )
                     else -> LazyVerticalGrid(
+                        state = grid,
                         columns = GridCells.Adaptive(104.dp),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -203,10 +226,12 @@ fun LibraryScreen(
                         items(photos, key = { it.id }) { photo ->
                             PhotoCell(
                                 photo = photo,
+                                motion = sharedPhoto(photo.id),
+                                initial = if (returningId == photo.id) returningThumb else null,
                                 selected = photo.id in state.selection,
-                                onClick = {
+                                onClick = { thumb ->
                                     if (state.selection.isEmpty()) {
-                                        onOpen(photo)
+                                        onOpen(photo, thumb)
                                     } else {
                                         viewModel.toggleSelect(photo.id)
                                     }
@@ -312,6 +337,7 @@ private fun decodeThumb(path: String): Bitmap? {
 
 @Composable
 private fun GroupChips(
+    scroll: ScrollState,
     groups: List<PhotoGroup>,
     selected: String,
     onSelect: (String) -> Unit,
@@ -319,7 +345,7 @@ private fun GroupChips(
     Row(
         Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .horizontalScroll(scroll)
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -341,14 +367,16 @@ private fun GroupChips(
 @Composable
 private fun PhotoCell(
     photo: LibraryPhoto,
+    motion: Modifier,
+    initial: Bitmap?,
     selected: Boolean,
-    onClick: () -> Unit,
+    onClick: (Bitmap?) -> Unit,
     onLongClick: () -> Unit,
 ) {
-    var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(initial) }
 
     LaunchedEffect(photo.id) {
-        bitmap = withContext(Dispatchers.IO) {
+        if (bitmap == null) bitmap = withContext(Dispatchers.IO) {
             photo.thumbPath?.let { decodeThumb(it) }
         }
     }
@@ -358,14 +386,14 @@ private fun PhotoCell(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "多选"),
+            .combinedClickable(onClick = { onClick(bitmap) }, onLongClick = onLongClick, onLongClickLabel = "多选"),
     ) {
         val bmp = bitmap
         if (bmp != null) {
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = photo.name,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(motion).clip(RoundedCornerShape(10.dp)),
                 contentScale = ContentScale.Crop,
             )
         } else {

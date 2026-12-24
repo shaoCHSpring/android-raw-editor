@@ -1,5 +1,8 @@
 package com.raweditor.app.ui.editor
 
+import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -80,6 +83,8 @@ enum class EditorTab(val label: String) {
 fun EditorScreen(
     viewModel: EditorViewModel,
     photo: LibraryPhoto,
+    thumbnail: Bitmap?,
+    photoMotion: Modifier,
     defaultFormat: ExportFormat = ExportFormat.Jpeg,
     defaultQuality: Int = 95,
     onBack: () -> Unit,
@@ -137,8 +142,14 @@ fun EditorScreen(
     ) { padding ->
         EditorLayout(Modifier.fillMaxSize().padding(padding), tab, preview = {
             BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF111213)).clipToBounds()) {
+                val preview = state.previewBitmap
+                val bmp = preview ?: thumbnail
+                val detailAlpha by animateFloatAsState(
+                    targetValue = if (preview == null) 0f else 1f,
+                    animationSpec = tween(160), label = "raw_detail",
+                )
                 when {
-                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                    state.loading && bmp == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
                     state.error != null -> Column(
                         Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -152,10 +163,9 @@ fun EditorScreen(
                         )
                         TextButton(onClick = onBack) { Text("返回", color = Color.White) }
                     }
-                    state.previewBitmap != null -> {
+                    bmp != null -> {
                         // 解码数据已直立（libraw 输出时应用了旋转标记），
                         // 这里按内容宽高比适配显示：竖拍照片完整显示、左右留边
-                        val bmp = state.previewBitmap!!
                         val density = LocalDensity.current
                         val scale = min(
                             constraints.maxWidth.toFloat() / bmp.width,
@@ -166,13 +176,24 @@ fun EditorScreen(
                         val imageModifier = Modifier
                             .align(Alignment.Center)
                             .size(with(density) { iw.toDp() }, with(density) { ih.toDp() })
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.FillBounds,
-                            modifier = imageModifier.graphicsLayer { previewTransform(state) },
-                        )
-                        if (tab == EditorTab.Crop) {
+                        Box(imageModifier.then(photoMotion)) {
+                            if (thumbnail != null && detailAlpha < 1f) {
+                                Image(thumbnail.asImageBitmap(), null, Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop)
+                            }
+                            if (preview != null) {
+                                Image(
+                                    bitmap = preview.asImageBitmap(),
+                                    contentDescription = photo.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                                        alpha = if (thumbnail == null) 1f else detailAlpha
+                                        previewTransform(state)
+                                    },
+                                )
+                            }
+                        }
+                        if (preview != null && tab == EditorTab.Crop) {
                             Box(imageModifier) {
                                 CropOverlay(
                                     crop = state.params.crop,
@@ -195,7 +216,7 @@ fun EditorScreen(
                             .clip(RoundedCornerShape(4.dp)),
                     )
                 }
-                if (state.busyDecode) {
+                if (state.busyDecode || (state.loading && thumbnail != null)) {
                     LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
                 }
                 // 导出中覆盖层：阻断交互并提示

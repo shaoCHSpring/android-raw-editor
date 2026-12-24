@@ -4,7 +4,7 @@
 <h1 align="center">RAW 编辑器 · CanonRawEditor</h1>
 <p align="center">在 Android 手机上导入佳能 RAW，离线调色，随时接着修。</p>
 <p align="center">
-  <a href="https://github.com/shaoCHSpring/android-raw-editor/releases">下载已发布的 APK</a> ·
+  <a href="https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.4/CanonRawEditor-v1.1.4.apk">下载 v1.1.4 APK</a> ·
   <a href="docs/USAGE.md">使用指南</a> ·
   <a href="docs/FORMATS.md">相机与格式</a> ·
   <a href="docs/BUILD.md">从源码构建</a> ·
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/features.png" width="380" alt="功能示意图：离线解码、自动保存参数、全尺寸导出">
+  <img src="docs/media/cover.png" width="380" alt="从原片，到作品。白平衡、RGB 曲线与自由裁剪">
 </p>
 
 ## 从相机到手机
@@ -22,7 +22,7 @@
 3. **继续编辑**　直接返回照片库即可。每张照片单独保存最后一组参数，切换照片、移动分组或重启应用后，打开同一条记录就能接着调。点「重置」会清除这张照片的调整。
 4. **导出**　选择 JPEG（质量 60–100）或无损 PNG。应用按全尺寸解码并应用裁剪。Android 10 及以上可在相册的 `Pictures/CanonRawEditor` 目录找到成片。
 
-> **版本说明**　主分支为 1.1.3，包含逐张保存参数。已发布的 [v1.1.1 安装包](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.1) 尚无此功能。安装前请查看对应版本的更新记录。
+> **v1.1.4**　点按照片，缩略图会展开为编辑预览。返回时照片缩回原位，网格和分组栏保留滚动位置。详见 [发布说明](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.4)。
 
 ## 支持范围
 
@@ -50,7 +50,7 @@
 
 遇到问题请先查看[常见问题](docs/FAQ.md)。提交 [Issue](https://github.com/shaoCHSpring/android-raw-editor/issues) 时请附应用版本、设备型号、相机型号和复现步骤，避免上传含个人信息的原片。
 
-[透明图标](docs/media/icon.png) · [方形分享图](docs/media/share.png) · [功能介绍海报](docs/media/features.png)（界面示意）
+[透明图标](docs/media/icon.png) · [方形分享图](docs/media/share.png) · [光影海报](docs/media/cover.png) · [功能介绍图](docs/media/features.png)（界面示意）
 
 ## 许可
 
