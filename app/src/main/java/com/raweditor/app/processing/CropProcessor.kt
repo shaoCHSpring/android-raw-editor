@@ -59,7 +59,7 @@ object CropProcessor {
             val rr = (r.right * w).roundToInt().coerceIn(l + 1, w)
             val bb = (r.bottom * h).roundToInt().coerceIn(t + 1, h)
             val cropped = Bitmap.createBitmap(bmp, l, t, rr - l, bb - t)
-            bmp.recycle()
+            if (cropped !== bmp) bmp.recycle()
             bmp = cropped
         }
         return bmp

@@ -1,6 +1,15 @@
 package com.raweditor.app.ui.editor
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.raweditor.app.ui.components.PasteDialog
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -83,6 +92,8 @@ enum class EditorTab(val label: String) {
 fun EditorScreen(
     viewModel: EditorViewModel,
     photo: LibraryPhoto,
+    clipboard: EditParameters?,
+    onCopy: (EditParameters) -> Unit,
     thumbnail: Bitmap?,
     photoMotion: Modifier,
     defaultFormat: ExportFormat = ExportFormat.Jpeg,
@@ -96,7 +107,21 @@ fun EditorScreen(
     var showInfo by remember { mutableStateOf(true) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(photo.id) { viewModel.open(photo) }
+    var menu by remember { mutableStateOf(false) }
+    var paste by remember { mutableStateOf(false) }
+    var compare by remember(photo.id, tab) { mutableStateOf(false) }
+    var zoom by remember(photo.id, tab) { mutableStateOf(1f) }
+    var pan by remember(photo.id, tab) { mutableStateOf(Offset.Zero) }
+    DisposableEffect(photo.id) {
+        viewModel.open(photo)
+        onDispose { viewModel.leave() }
+    }
+    if (paste && clipboard != null) {
+        PasteDialog(1, { paste = false }) { crop ->
+            viewModel.setParam { if (crop) clipboard else clipboard.copy(crop = it.crop) }
+            paste = false
+        }
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             if (!state.exporting) showExport = false
@@ -129,9 +154,25 @@ fun EditorScreen(
                                 tint = if (showInfo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    TextButton(onClick = {
-                        viewModel.resetAll()
-                    }, enabled = !state.exporting && state.params != EditParameters()) { Text("重置") }
+                    Box {
+                        IconButton(onClick = { menu = true }, enabled = state.previewBitmap != null) {
+                            Icon(Icons.Filled.MoreVert, "参数操作")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("复制参数") }, onClick = {
+                                menu = false
+                                onCopy(state.params)
+                                viewModel.notifyCopied()
+                            })
+                            DropdownMenuItem(text = { Text("粘贴参数") }, enabled = clipboard != null,
+                                onClick = { menu = false; paste = true })
+                            DropdownMenuItem(text = { Text("重置全部调整") },
+                                enabled = state.params != EditParameters(), onClick = {
+                                    menu = false
+                                    viewModel.resetAll()
+                                })
+                        }
+                    }
                     Button(onClick = { showExport = true },
                         enabled = state.info != null && !state.exporting && !state.loading && state.error == null,
                         modifier = Modifier.padding(end = 8.dp)) { Text("导出") }
@@ -176,19 +217,51 @@ fun EditorScreen(
                         val imageModifier = Modifier
                             .align(Alignment.Center)
                             .size(with(density) { iw.toDp() }, with(density) { ih.toDp() })
-                        Box(imageModifier.then(photoMotion)) {
+                        val gestures = if (tab == EditorTab.Crop || preview == null) Modifier else Modifier
+                            .pointerInput(photo.id, iw, ih) {
+                                try {
+                                    detectTapGestures(
+                                        onPress = { try { tryAwaitRelease() } finally { compare = false } },
+                                        onLongPress = { compare = true },
+                                        onDoubleTap = { point ->
+                                            if (zoom > 1f) { zoom = 1f; pan = Offset.Zero }
+                                            else {
+                                                zoom = 2f
+                                                pan = Offset(iw / 2f, ih / 2f) - point
+                                            }
+                                        },
+                                    )
+                                } finally { compare = false }
+                            }
+                            .pointerInput(photo.id, iw, ih) {
+                                detectTransformGestures { center, delta, factor, _ ->
+                                    compare = false
+                                    val next = (zoom * factor).coerceIn(1f, 6f)
+                                    val focus = center - Offset(iw / 2f, ih / 2f)
+                                    val move = focus + (pan - focus) * (next / zoom) + delta
+                                    val dx = iw * (next - 1f) / 2f
+                                    val dy = ih * (next - 1f) / 2f
+                                    pan = Offset(move.x.coerceIn(-dx, dx), move.y.coerceIn(-dy, dy))
+                                    zoom = next
+                                }
+                            }
+                        Box(imageModifier.then(photoMotion).then(gestures)) {
                             if (thumbnail != null && detailAlpha < 1f) {
                                 Image(thumbnail.asImageBitmap(), null, Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop)
                             }
                             if (preview != null) {
                                 Image(
-                                    bitmap = preview.asImageBitmap(),
+                                    bitmap = (if (compare) state.original ?: preview else preview).asImageBitmap(),
                                     contentDescription = photo.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize().graphicsLayer {
                                         alpha = if (thumbnail == null) 1f else detailAlpha
                                         previewTransform(state)
+                                        scaleX *= zoom
+                                        scaleY *= zoom
+                                        translationX = translationX * zoom + pan.x
+                                        translationY = translationY * zoom + pan.y
                                     },
                                 )
                             }
@@ -205,8 +278,14 @@ fun EditorScreen(
                         }
                     }
                 }
+                if (compare || zoom > 1f) {
+                    Text(if (compare) "原图" else "${(zoom * 100).roundToInt()}%",
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+                            .background(Color(0xB3000000), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp), color = Color.White)
+                }
                 // 直方图
-                if (showInfo && tab != EditorTab.Crop) state.histogram?.let {
+                if (!compare && showInfo && tab != EditorTab.Crop) state.histogram?.let {
                     HistogramView(
                         it,
                         Modifier
@@ -239,7 +318,7 @@ fun EditorScreen(
                     }
                 }
                 // 拍摄信息
-                if (showInfo && tab != EditorTab.Crop) state.info?.let { info ->
+                if (!compare && showInfo && tab != EditorTab.Crop) state.info?.let { info ->
                     val wText = if (info.flip and 4 != 0) "${info.height}×${info.width}" else "${info.width}×${info.height}"
                     Text(
                         "ISO ${info.iso}  ${info.shutterText}  ${info.focalText}  $wText",
@@ -322,7 +401,7 @@ fun EditorScreen(
             exporting = state.exporting,
             initialFormat = defaultFormat,
             initialQuality = defaultQuality,
-            onExport = { f, q -> viewModel.export(f, q) },
+            onExport = viewModel::export,
             onDismiss = { showExport = false },
         )
     }

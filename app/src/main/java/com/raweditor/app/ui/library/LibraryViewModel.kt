@@ -2,6 +2,11 @@ package com.raweditor.app.ui.library
 
 import android.app.Application
 import android.net.Uri
+import com.raweditor.app.data.ExportOptions
+import com.raweditor.app.data.PhotoEdits
+import com.raweditor.app.data.PhotoRenderer
+import com.raweditor.app.model.EditParameters
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.raweditor.app.data.LibraryIndex
@@ -20,7 +25,16 @@ import java.util.Locale
 const val GROUP_ALL = "__all__"
 const val GROUP_UNGROUPED = "__ungrouped__"
 
+const val FAVORITES = "__favorites__"
+const val EDITED = "__edited__"
+const val RATED = "__rated__"
+
+data class BatchProgress(val done: Int, val total: Int, val filename: String, val stopping: Boolean = false)
+
 data class LibraryUiState(
+    val clipboard: EditParameters? = null,
+    val edits: Map<String, EditParameters> = emptyMap(),
+    val batch: BatchProgress? = null,
     val loading: Boolean = true,
     val index: LibraryIndex = LibraryIndex(),
     /** 当前筛选：GROUP_ALL / GROUP_UNGROUPED / 分组 id */
@@ -34,6 +48,9 @@ data class LibraryUiState(
     val visiblePhotos: List<LibraryPhoto>
         get() = when (selectedGroup) {
             GROUP_ALL -> index.photos.sortedByDescending { it.importedAt }
+            FAVORITES -> index.photos.filter { it.favorite }.sortedByDescending { it.importedAt }
+            EDITED -> index.photos.filter { it.id in edits }.sortedByDescending { it.importedAt }
+            RATED -> index.photos.filter { it.rating > 0 }.sortedByDescending { it.rating }
             GROUP_UNGROUPED -> index.photos.filter { it.groupId == null }
                 .sortedByDescending { it.importedAt }
             else -> index.photos.filter { it.groupId == selectedGroup }
@@ -52,6 +69,7 @@ data class LibraryUiState(
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = LibraryStore(app)
+    private val photoEdits = PhotoEdits(app)
     private var importer: PhotoImporter? = null
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -64,7 +82,81 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         viewModelScope.launch {
             val idx = store.load()
-            _state.update { it.copy(loading = false, index = idx) }
+            val records = photoEdits.snapshot()
+            _state.update { it.copy(loading = false, index = idx, edits = records) }
+        }
+    }
+
+    fun copyEdits(params: EditParameters) = _state.update { it.copy(clipboard = params) }
+
+    fun copySelected() {
+        val id = state.value.selection.singleOrNull() ?: return
+        copyEdits(photoEdits.read(id))
+        _state.update { it.copy(selection = emptySet(), message = "已复制参数，可长按其他照片粘贴") }
+    }
+
+    fun pasteSelected(includeCrop: Boolean) {
+        val clip = state.value.clipboard ?: return
+        val ids = state.value.selection
+        ids.forEach { id ->
+            val result = if (includeCrop) clip else clip.copy(crop = photoEdits.read(id).crop)
+            photoEdits.save(id, result)
+        }
+        _state.update { it.copy(selection = emptySet(), edits = photoEdits.snapshot(),
+            message = "已将参数应用到 ${ids.size} 张照片") }
+    }
+
+    fun mark(rating: Int? = null, favorite: Boolean? = null) {
+        val ids = state.value.selection
+        viewModelScope.launch {
+            store.mark(ids, rating, favorite)
+            val updated = store.load()
+            _state.update { it.copy(index = updated, selection = emptySet(), message = "已更新 ${ids.size} 张照片") }
+        }
+    }
+
+    fun stopBatch() = _state.update { it.copy(batch = it.batch?.copy(stopping = true)) }
+
+    fun exportSelected(options: ExportOptions) {
+        val s = state.value
+        val photos = s.visiblePhotos.filter { it.id in s.selection }
+        if (photos.isEmpty() || s.batch != null) return
+        _state.update { it.copy(batch = BatchProgress(0, photos.size, photos.first().name)) }
+        viewModelScope.launch {
+            var saved = 0
+            val failed = mutableSetOf<String>()
+            var failure = ""
+            try {
+                PhotoRenderer.queue.lock()
+                try {
+                    for ((i, photo) in photos.withIndex()) {
+                        if (state.value.batch?.stopping == true) break
+                        _state.update { it.copy(batch = it.batch?.copy(done = i, filename = photo.name)) }
+                        try {
+                            PhotoRenderer.withPhoto(photo) { d ->
+                                PhotoRenderer.export(getApplication(), d, d.info(photo.name),
+                                    photoEdits.read(photo.id), options.copy(number = if (photos.size > 1) i + 1 else 0))
+                            }
+                            saved++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failed.add(photo.id)
+                            failure = e.message.orEmpty()
+                        } catch (e: OutOfMemoryError) {
+                            failed.add(photo.id)
+                            failure = "内存不足"
+                            break
+                        }
+                    }
+                } finally { PhotoRenderer.queue.unlock() }
+            } finally {
+                val skipped = photos.size - saved - failed.size
+                val msg = "已导出 $saved 张" +
+                    (if (failed.isEmpty()) "" else "，失败 ${failed.size} 张（$failure）") +
+                    (if (skipped > 0) "，未处理 $skipped 张" else "")
+                _state.update { it.copy(batch = null, selection = failed.toSet(), message = msg) }
+            }
         }
     }
 

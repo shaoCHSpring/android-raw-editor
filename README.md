@@ -4,7 +4,7 @@
 <h1 align="center">RAW 编辑器 · CanonRawEditor</h1>
 <p align="center">在 Android 手机上导入佳能 RAW，离线调色，随时接着修。</p>
 <p align="center">
-  <a href="https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.4/CanonRawEditor-v1.1.4.apk">下载 v1.1.4 APK</a> ·
+  <a href="https://github.com/shaoCHSpring/android-raw-editor/releases/download/v1.1.5/CanonRawEditor-v1.1.5-build20.apk">下载 v1.1.5 APK</a> ·
   <a href="docs/USAGE.md">使用指南</a> ·
   <a href="docs/FORMATS.md">相机与格式</a> ·
   <a href="docs/BUILD.md">从源码构建</a> ·
@@ -19,10 +19,12 @@
 
 1. **导入**　连接读卡器，在照片库点「导入照片」，可多选 CR2、CR3 和受支持的 C-RAW。应用复制原片并按拍摄日期分组。
 2. **调整**　在「光效」调整曝光和阴影，在「色彩」调整白平衡。双击参数名可单独复位。还可以编辑 RGB 曲线、裁剪、旋转和翻转。
-3. **继续编辑**　直接返回照片库即可。每张照片单独保存最后一组参数，切换照片、移动分组或重启应用后，打开同一条记录就能接着调。点「重置」会清除这张照片的调整。
-4. **导出**　选择 JPEG（质量 60–100）或无损 PNG。应用按全尺寸解码并应用裁剪。Android 10 及以上可在相册的 `Pictures/CanonRawEditor` 目录找到成片。
+3. **继续编辑**　直接返回照片库即可。每张照片单独保存最后一组参数，切换照片、移动分组或重启应用后，打开同一条记录就能接着调。点「⋮ → 重置全部调整」会清除这张照片的调整。
+4. **批量调色**　在编辑器点「⋮ → 复制参数」，回到照片库长按多选，再点「更多 → 粘贴参数」。默认保留每张照片各自的构图。
 
-> **v1.1.4**　点按照片，缩略图会展开为编辑预览。返回时照片缩回原位，网格和分组栏保留滚动位置。详见 [发布说明](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.4)。
+5. **导出**　选择 JPEG（质量 60–100）或无损 PNG。可指定长边像素、文件名和文字水印，批量导出会自动编号。Android 10 及以上可在相册的 `Pictures/CanonRawEditor` 目录找到成片。
+
+> **v1.1.5 · Build 20**　长按画面对比原图，双指放大检查细节。长按缩略图可多选、收藏、评分和批量导出。详见 [发布说明](https://github.com/shaoCHSpring/android-raw-editor/releases/tag/v1.1.5)。
 
 ## 支持范围
 
@@ -31,7 +33,7 @@
 | 系统 | Android 8.0 及以上，arm64-v8a 或 x86_64 |
 | 解码 | LibRaw 0.21.3，机型支持情况见[兼容列表](docs/FORMATS.md)。CR3 中的 HDR / HEIF 变体暂不支持 |
 | 调色 | 16 位 RGB 中间数据，半尺寸预览，直方图与拍摄信息可隐藏 |
-| 输出 | 8 位 JPEG 或 PNG，暂不写入 EXIF。高像素照片导出受设备可用内存限制 |
+| 输出 | 8 位 JPEG 或 PNG，可保留 EXIF 拍摄信息。高像素照片导出受设备可用内存限制 |
 | 隐私 | 无联网权限，无广告和统计 SDK，原始文件保持不变 |
 
 **照片与编辑记录仅保存在本机。** 删除库内照片会同时删除它的副本和参数。重新导入同一个文件会建立新记录。卸载或清除应用数据会移除整个照片库，请另行保管原片并导出重要成片。

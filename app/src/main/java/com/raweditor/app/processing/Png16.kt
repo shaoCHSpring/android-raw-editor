@@ -19,11 +19,12 @@ object Png16 {
 
     private const val CHUNK = 64 * 1024
 
-    fun write(out: OutputStream, bmp: Bitmap) {
+    fun write(out: OutputStream, bmp: Bitmap, exif: ByteArray? = null) {
         val w = bmp.width
         val h = bmp.height
         out.write(SIGNATURE)
         writeChunk(out, "IHDR", ihdr(w, h))
+        if (exif != null) writeChunk(out, "eXIf", exif)
 
         val deflater = Deflater(6)
         val chunk = ByteArray(CHUNK)

@@ -18,6 +18,11 @@ data class RawFileInfo(
     val path: String,
     /** 拍摄时间（epoch 毫秒，0=未知） */
     val capturedAt: Long = 0L,
+    val aperture100: Int = 0,
+    val shutterMicros: Int = 0,
+    val make: String = "",
+    val model: String = "",
+    val lens: String = "",
 ) {
     /** 快门显示文本，如 1/125s、2.5s */
     val shutterText: String

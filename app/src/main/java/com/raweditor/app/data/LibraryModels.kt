@@ -19,6 +19,8 @@ data class LibraryPhoto(
     /** 所属分组；null = 未分组 */
     val groupId: String?,
     val sizeBytes: Long,
+    val rating: Int = 0,
+    val favorite: Boolean = false,
 )
 
 /** 照片分组（单分组模型：一张照片只属于一个组） */

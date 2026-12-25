@@ -29,6 +29,7 @@ class RawDecoder private constructor(
         withContext(Dispatchers.Default) {
             val a = RawBridge.nativeGetInfo(handle)
                 ?: throw IllegalStateException("读取信息失败：${RawBridge.nativeGetLastError()}")
+            val equipment = RawBridge.nativeEquipment(handle)?.decodeToString()?.split('\u0000').orEmpty()
             RawFileInfo(
                 width = a[0],
                 height = a[1],
@@ -40,6 +41,10 @@ class RawDecoder private constructor(
                 name = name,
                 path = path,
                 capturedAt = a.getOrElse(7) { 0 } * 1000L,
+                aperture100 = a[8], shutterMicros = a[9],
+                make = equipment.getOrNull(0).orEmpty(),
+                model = equipment.getOrNull(1).orEmpty(),
+                lens = equipment.getOrNull(2).orEmpty(),
             )
         }
     }

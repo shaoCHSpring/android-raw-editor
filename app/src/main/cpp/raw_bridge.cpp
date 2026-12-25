@@ -67,7 +67,7 @@ Java_com_raweditor_app_data_RawBridge_nativeGetInfo(JNIEnv *env, jobject, jlong 
         setError("无效句柄");
         return nullptr;
     }
-    jint data[8] = {
+    jint data[10] = {
         static_cast<jint>(raw->imgdata.sizes.width),
         static_cast<jint>(raw->imgdata.sizes.height),
         static_cast<jint>(raw->imgdata.sizes.flip),
@@ -76,10 +76,31 @@ Java_com_raweditor_app_data_RawBridge_nativeGetInfo(JNIEnv *env, jobject, jlong 
         static_cast<jint>(raw->imgdata.other.focal_len * 10.0f),
         static_cast<jint>(raw->imgdata.idata.colors),
         static_cast<jint>(raw->imgdata.other.timestamp),
+        static_cast<jint>(raw->imgdata.other.aperture * 100.0f + 0.5f),
+        static_cast<jint>(raw->imgdata.other.shutter * 1000000.0f + 0.5f),
     };
-    jintArray arr = env->NewIntArray(8);
-    if (arr) env->SetIntArrayRegion(arr, 0, 8, data);
+    jintArray arr = env->NewIntArray(10);
+    if (arr) env->SetIntArrayRegion(arr, 0, 10, data);
     return arr;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_raweditor_app_data_RawBridge_nativeEquipment(JNIEnv *env, jobject, jlong handle) {
+    LibRaw *raw = handleOf(handle);
+    if (!raw) return nullptr;
+    const auto &d = raw->imgdata;
+    std::string result;
+    auto append = [&](const char *s, size_t capacity) {
+        result.append(s, strnlen(s, capacity));
+        result.push_back(0);
+    };
+    append(d.idata.make, sizeof(d.idata.make));
+    append(d.idata.model, sizeof(d.idata.model));
+    append(d.lens.Lens, sizeof(d.lens.Lens));
+    auto bytes = env->NewByteArray(result.size());
+    if (bytes) env->SetByteArrayRegion(bytes, 0, result.size(),
+        reinterpret_cast<const jbyte *>(result.data()));
+    return bytes;
 }
 
 // ------------------------------------------------------------

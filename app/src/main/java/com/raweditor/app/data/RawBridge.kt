@@ -20,9 +20,10 @@ object RawBridge {
 
     /**
      * 读取文件基础信息。
-     * 返回数组：[宽, 高, 旋转标记, ISO, 快门毫秒, 焦距x10, 颜色通道数]；失败返回 null。
+     * 返回宽、高、方向、ISO、快门毫秒、焦距×10、通道数、时间戳、光圈×100、快门微秒。
      */
     external fun nativeGetInfo(handle: Long): IntArray?
+    external fun nativeEquipment(handle: Long): ByteArray?
 
     /** 提取内嵌 JPEG 缩略图（原始字节）。无缩略图或失败返回 null。 */
     external fun nativeGetThumbnail(handle: Long): ByteArray?

@@ -1,6 +1,18 @@
 package com.raweditor.app.ui.library
 
 import android.graphics.Bitmap
+import androidx.compose.ui.platform.LocalContext
+import com.raweditor.app.data.ExportFormat
+import com.raweditor.app.data.PhotoRenderer
+import com.raweditor.app.model.EditParameters
+import com.raweditor.app.ui.editor.ExportDialog
+import com.raweditor.app.ui.components.PasteDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.graphics.TransformOrigin
@@ -101,6 +113,8 @@ import kotlinx.coroutines.withContext
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     grid: LazyGridState,
+    defaultFormat: ExportFormat,
+    defaultQuality: Int,
     groupScroll: ScrollState,
     sharedPhoto: @Composable (String) -> Modifier,
     returningId: String?,
@@ -112,6 +126,9 @@ fun LibraryScreen(
     var origin by remember { mutableStateOf(TransformOrigin(1f, 0f)) }
     val snackbar = remember { SnackbarHostState() }
 
+    var showRating by remember { mutableStateOf(false) }
+    var showPaste by remember { mutableStateOf(false) }
+    var showExport by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showManageGroups by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<PhotoGroup?>(null) }
@@ -131,7 +148,7 @@ fun LibraryScreen(
         }
     }
 
-    val photos = remember(state.index.photos, state.selectedGroup) { state.visiblePhotos }
+    val photos = remember(state.index.photos, state.selectedGroup, state.edits) { state.visiblePhotos }
     val importPhotos: () -> Unit = { picker.launch(arrayOf("*/*")) }
     BackHandler(enabled = state.selection.isNotEmpty()) { viewModel.clearSelection() }
 
@@ -187,6 +204,13 @@ fun LibraryScreen(
             if (state.selection.isNotEmpty()) {
                 SelectionBar(
                     count = state.selection.size,
+                    canPaste = state.clipboard != null,
+                    onPaste = { showPaste = true },
+                    onCopy = viewModel::copySelected,
+                    onExport = { showExport = true },
+                    onRating = { showRating = true },
+                    favorite = state.index.photos.filter { it.id in state.selection }.all { it.favorite },
+                    onFavorite = { viewModel.mark(favorite = it) },
                     onMove = { showMoveSheet = true },
                     onDelete = { showDeleteConfirm = true },
                 )
@@ -227,6 +251,8 @@ fun LibraryScreen(
                             PhotoCell(
                                 photo = photo,
                                 motion = sharedPhoto(photo.id),
+                                params = state.edits[photo.id],
+                                pauseRender = state.batch != null || state.importing,
                                 initial = if (returningId == photo.id) returningThumb else null,
                                 selected = photo.id in state.selection,
                                 onClick = { thumb ->
@@ -243,6 +269,46 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showRating) {
+        var rating by remember { mutableFloatStateOf(
+            state.index.photos.firstOrNull { it.id in state.selection }?.rating?.toFloat() ?: 0f) }
+        AlertDialog(onDismissRequest = { showRating = false },
+            title = { Text("为 ${state.selection.size} 张照片评分") },
+            text = {
+                Column {
+                    val stars = rating.roundToInt()
+                    Text(if (stars == 0) "清除评分" else "★ ".repeat(stars) + "☆ ".repeat(5 - stars),
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+                    Slider(rating, { rating = it }, valueRange = 0f..5f, steps = 4)
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                viewModel.mark(rating = rating.roundToInt())
+                showRating = false
+            }) { Text("确定") } },
+            dismissButton = { TextButton(onClick = { showRating = false }) { Text("取消") } })
+    }
+    if (showPaste) PasteDialog(state.selection.size, { showPaste = false }) {
+        viewModel.pasteSelected(it)
+        showPaste = false
+    }
+    if (showExport) ExportDialog(false, defaultFormat, defaultQuality, state.selection.size,
+        onExport = { showExport = false; viewModel.exportSelected(it) },
+        onDismiss = { showExport = false })
+    state.batch?.let { batch ->
+        AlertDialog(onDismissRequest = {}, title = { Text("导出照片  ${batch.done} / ${batch.total}") },
+            text = {
+                Column {
+                    Text(batch.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    LinearProgressIndicator(progress = { batch.done.toFloat() / batch.total },
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+                    Text(if (batch.stopping) "正在完成当前照片…" else "请保持应用在前台",
+                        modifier = Modifier.padding(top = 12.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = viewModel::stopBatch, enabled = !batch.stopping) { Text("完成当前张后停止") } })
     }
 
     if (state.importing) {
@@ -358,6 +424,9 @@ private fun GroupChips(
             )
         }
         group(GROUP_ALL, "全部")
+        group(FAVORITES, "收藏")
+        group(EDITED, "已编辑")
+        group(RATED, "已评分")
         group(GROUP_UNGROUPED, "未分组")
         groups.forEach { group(it.id, it.name) }
     }
@@ -368,16 +437,25 @@ private fun GroupChips(
 private fun PhotoCell(
     photo: LibraryPhoto,
     motion: Modifier,
+    params: EditParameters?,
+    pauseRender: Boolean,
     initial: Bitmap?,
     selected: Boolean,
     onClick: (Bitmap?) -> Unit,
     onLongClick: () -> Unit,
 ) {
-    var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(initial) }
-
-    LaunchedEffect(photo.id) {
-        if (bitmap == null) bitmap = withContext(Dispatchers.IO) {
-            photo.thumbPath?.let { decodeThumb(it) }
+    val context = LocalContext.current
+    var bitmap by remember(photo.id, params) { mutableStateOf<Bitmap?>(initial) }
+    LaunchedEffect(photo.id, params, pauseRender) {
+        if (bitmap == null || params == null) {
+            bitmap = withContext(Dispatchers.IO) { photo.thumbPath?.let { decodeThumb(it) } }
+        }
+        if (!pauseRender && params != null) {
+            try {
+                bitmap = PhotoRenderer.thumbnail(context, photo, params)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* 保留内嵌预览，重新进入时重试 */ }
+            catch (_: OutOfMemoryError) { /* 大图优先保留可用的缩略图 */ }
         }
     }
 
@@ -411,6 +489,18 @@ private fun PhotoCell(
                 .padding(horizontal = 5.dp, vertical = 1.dp),
                 color = Color.White, style = MaterialTheme.typography.labelSmall)
         }
+        if (photo.favorite || photo.rating > 0) {
+            val marks = listOfNotNull(if (photo.favorite) "♥" else null,
+                if (photo.rating > 0) "★${photo.rating}" else null).joinToString(" ")
+            Text(marks, Modifier.align(Alignment.TopStart).padding(6.dp)
+                .background(Color(0xAB000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                color = Color(0xFFFFDA8C), style = MaterialTheme.typography.labelMedium)
+        }
+        if (params != null) {
+            Text("已编辑", Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                .background(Color(0xB3000000), RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+                style = MaterialTheme.typography.labelSmall, color = Color.White)
+        }
         if (selected) {
             Box(
                 Modifier
@@ -426,18 +516,28 @@ private fun PhotoCell(
 }
 
 @Composable
-private fun SelectionBar(count: Int, onMove: () -> Unit, onDelete: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("已选 $count 张", style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onMove) { Text("移动到分组") }
-            TextButton(onClick = onDelete) {
-                Text("删除", color = MaterialTheme.colorScheme.error)
+private fun SelectionBar(
+    count: Int, canPaste: Boolean, onPaste: () -> Unit, onCopy: () -> Unit,
+    onExport: () -> Unit, onRating: () -> Unit, favorite: Boolean, onFavorite: (Boolean) -> Unit,
+    onMove: () -> Unit, onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onFavorite(!favorite) }) { Text(if (favorite) "取消收藏" else "收藏") }
+            TextButton(onClick = onRating) { Text("评分") }
+            Box {
+                TextButton(onClick = { menu = true }) { Text("更多") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("复制参数") }, enabled = count == 1, onClick = { menu = false; onCopy() })
+                    DropdownMenuItem(text = { Text("粘贴参数") }, enabled = canPaste, onClick = { menu = false; onPaste() })
+                    DropdownMenuItem(text = { Text("移动到分组") }, onClick = { menu = false; onMove() })
+                    DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onDelete() })
+                }
             }
+            Button(onClick = onExport) { Text("导出 $count 张") }
         }
     }
 }

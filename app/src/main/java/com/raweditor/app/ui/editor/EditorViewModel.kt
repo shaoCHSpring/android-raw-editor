@@ -4,18 +4,16 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.raweditor.app.data.ExportFormat
-import com.raweditor.app.data.FileExporter
+import com.raweditor.app.data.ExportOptions
+import com.raweditor.app.data.PhotoRenderer
 import com.raweditor.app.data.LibraryPhoto
 import com.raweditor.app.data.PhotoEdits
 import com.raweditor.app.data.RawDecoder
 import com.raweditor.app.data.RawFileInfo
 import com.raweditor.app.model.EditParameters
 import com.raweditor.app.processing.ColorTemperature
-import com.raweditor.app.processing.CropProcessor
 import com.raweditor.app.processing.Histogram
 import com.raweditor.app.processing.ToneProcessor
-import com.raweditor.app.processing.rgb16RowToArgb
 import com.raweditor.app.processing.rgb16ToBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +33,7 @@ data class EditorUiState(
     val info: RawFileInfo? = null,
     /** 当前编辑预览（8bit，半尺寸） */
     val previewBitmap: Bitmap? = null,
+    val original: Bitmap? = null,
     val histogram: Histogram.Result? = null,
     val params: EditParameters = EditParameters(),
     /** native 重新解码中（色温/高光恢复变化时） */
@@ -71,7 +70,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private var baseW = 0
     private var baseH = 0
-    private var openVersion = 0
+    @Volatile private var openVersion = 0
 
     // 关闭解码器用的独立作用域（onCleared 时 viewModelScope 已取消）
     private val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -81,7 +80,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.Default) {
             pendingParams.filterNotNull().conflate().collect { requested ->
                 delay(30) // 合并连续快速变化（更短的响应间隔）
-                val latest = pendingParams.value ?: requested
+                val latest = pendingParams.value ?: return@collect
                 processParams(latest)
             }
         }
@@ -108,8 +107,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     closeScope.launch { runCatching { d.close() } }
                     return@launch
                 }
-                val info = d.info(photo.name)
                 decoder = d
+                val info = d.info(photo.name)
+                if (version != openVersion) return@launch
                 // 初始解码：半尺寸 + 相机白平衡 + 高光恢复模式 2
                 // libraw 输出已应用旋转标记（竖拍照片已直立、宽高已互换），以返回的真实尺寸为准
                 val initial = d.process(
@@ -121,6 +121,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val appliedWb = d.cameraWb() ?: error("读取白平衡失败")
                 if (version != openVersion) return@launch
                 camMul = appliedWb
+                val original = withContext(Dispatchers.Default) {
+                    rgb16ToBitmap(initial.data, initial.width, initial.height)
+                }
+                if (version != openVersion) return@launch
                 val img = if (p.isWbNeutral) initial else d.process(
                     halfSize = true, useCameraWb = false, wbMul = wbMulFor(p),
                     highlight = p.highlightRecovery,
@@ -131,7 +135,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 baseH = img.height
                 baseParams = p
                 val toned = ToneProcessor.apply(img.data, baseW, baseH, p)
-                val bmp = withContext(Dispatchers.Default) { rgb16ToBitmap(toned, baseW, baseH) }
+                val bmp = if (toned === initial.data) original else withContext(Dispatchers.Default) { rgb16ToBitmap(toned, img.width, img.height) }
                 val hist = withContext(Dispatchers.Default) { Histogram.compute(toned, baseW, baseH) }
                 if (version != openVersion) return@launch
                 _state.update {
@@ -140,6 +144,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         info = info,
                         params = p,
                         previewBitmap = bmp,
+                        original = original,
                         histogram = hist,
                     )
                 }
@@ -163,6 +168,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         pendingParams.value = next
     }
 
+    fun notifyCopied() = _state.update { it.copy(message = "参数已复制") }
+
     fun resetAll() {
         setParam { EditParameters() }
     }
@@ -173,7 +180,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun processParams(p: EditParameters) {
         val version = openVersion
         // base 为 null 时（首次、或导出时已释放）必须重新解码
-        val needReDecode = baseRgb16 == null || baseParams?.let { p.needsReDecode(it) } ?: true
+        val cached = baseRgb16
+        val needReDecode = cached == null || baseParams?.let { p.needsReDecode(it) } ?: true
         var data: IntArray
 
         if (needReDecode) {
@@ -186,10 +194,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     wbMul = wbMulFor(p),
                     highlight = p.highlightRecovery,
                 )
+                if (version != openVersion) return
                 baseW = img.width
                 baseH = img.height
                 img.data
             } catch (e: Exception) {
+                if (version != openVersion) return
                 _state.update { it.copy(busyDecode = false, error = e.message ?: "解码失败") }
                 return
             }
@@ -197,7 +207,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             baseRgb16 = data
             baseParams = p
         } else {
-            data = baseRgb16!!
+            data = cached ?: return
         }
 
         val toned = ToneProcessor.apply(data, baseW, baseH, p)
@@ -215,7 +225,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         ColorTemperature.cameraGains(camMul, p.temperature, p.tint)
 
     /** 导出全尺寸成片 */
-    fun export(format: ExportFormat, quality: Int) {
+    fun export(options: ExportOptions) {
         val st = _state.value
         if (st.exporting || st.info == null) return
         val version = openVersion
@@ -230,18 +240,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 baseRgb16 = null
                 baseParams = null
                 _state.update { it.copy(previewBitmap = null, histogram = null) }
-                val full = buildFullBitmap(d, p)
-                val out = withContext(Dispatchers.Default) {
-                    CropProcessor.applyOneShot(full, p.crop, 0)
-                }
-                try {
-                    val desc = withContext(Dispatchers.Default) {
-                        FileExporter.save(getApplication(), out, info.name, format, quality)
-                    }
-                    _state.update { it.copy(exporting = false, message = "已导出：$desc") }
-                } finally {
-                    out.recycle()
-                }
+                val desc = PhotoRenderer.export(getApplication(), d, info, p, options, wbMulFor(p))
+                _state.update { it.copy(exporting = false, message = "已导出：$desc") }
             } catch (e: OutOfMemoryError) {
                 _state.update {
                     it.copy(
@@ -259,45 +259,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /**
-     * 全尺寸导出位图：processRows 逐行带取数 + 行级色调 + 逐行写入 Bitmap，
-     * 内存峰值 = native 解码缓冲 + 1 个行带 + 全尺寸 Bitmap（无整幅 int[] 中间层）。
-     */
-    private suspend fun buildFullBitmap(d: RawDecoder, p: EditParameters): Bitmap {
-        val tone = ToneProcessor.prepare(p)
-        return d.processRows(
-            halfSize = false,
-            useCameraWb = p.isWbNeutral,
-            wbMul = wbMulFor(p),
-            highlight = p.highlightRecovery,
-        ) { w, h, read ->
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val rowLen = w * 3
-            val rowsPerBand = maxOf(1, (1 shl 20) / rowLen)
-            val band = IntArray(rowsPerBand * rowLen)
-            val argb = IntArray(rowsPerBand * w)
-            var start = 0
-            while (start < h) {
-                val rows = minOf(rowsPerBand, h - start)
-                val got = read(band, start, rows)
-                if (got != rows * rowLen) error("读取解码数据失败")
-                if (tone != null) {
-                    for (r in 0 until rows) tone.apply(band, r * rowLen, w)
-                }
-                rgb16RowToArgb(band, 0, argb, rows * w)
-                bmp.setPixels(argb, 0, w, 0, start, w, rows)
-                start += rows
-            }
-            bmp
-        }
-    }
+    fun leave() {
+        ++openVersion
+        photoId = null
+        pendingParams.value = null
+        baseRgb16 = null
+        baseParams = null
+        _state.value = EditorUiState()
 
-    override fun onCleared() {
         val d = decoder
         decoder = null
         if (d != null) {
             closeScope.launch { runCatching { d.close() } }
         }
+    }
+
+    override fun onCleared() {
+        leave()
         super.onCleared()
     }
 }

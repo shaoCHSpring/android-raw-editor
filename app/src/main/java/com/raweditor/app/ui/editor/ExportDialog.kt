@@ -8,6 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.KeyboardType
+import com.raweditor.app.data.ExportOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,15 +37,21 @@ fun ExportDialog(
     exporting: Boolean,
     initialFormat: ExportFormat = ExportFormat.Jpeg,
     initialQuality: Int = 95,
-    onExport: (ExportFormat, Int) -> Unit,
+    count: Int = 1,
+    onExport: (ExportOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var format by remember { mutableStateOf(initialFormat) }
     var quality by remember { mutableFloatStateOf(initialQuality.toFloat()) }
 
+    var name by remember { mutableStateOf("") }
+    var size by remember { mutableStateOf("") }
+    var mark by remember { mutableStateOf("") }
+    var exif by remember { mutableStateOf(true) }
+    val valid = size.isBlank() || (size.toIntOrNull() ?: 0) in 64..65535
     AlertDialog(
         onDismissRequest = { if (!exporting) onDismiss() },
-        title = { Text("导出成片") },
+        title = { Text(if (count > 1) "导出 $count 张照片" else "导出成片") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ChoiceBar(ExportFormat.entries, format, { it.name.uppercase() }, enabled = !exporting) { format = it }
@@ -53,15 +66,31 @@ fun ExportDialog(
                         enabled = !exporting,
                     )
                 }
-                Text(
-                    "按原始分辨率解码，应用调整和裁剪后另存。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                OutlinedTextField(size, { size = it.filter(Char::isDigit).take(5) },
+                    label = { Text("长边像素 · 留空为原尺寸") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = !valid, enabled = !exporting, modifier = Modifier.fillMaxWidth())
+                Text(if (valid) "保留比例，不放大原图" else "请输入 64 至 65535",
+                    color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
+                OutlinedTextField(name, { name = it.take(56) }, enabled = !exporting,
+                    label = { Text(if (count > 1) "文件名前缀 · 自动编号" else "文件名 · 不含扩展名") },
+                    placeholder = { Text("原文件名_edited") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(mark, { mark = it.take(64) }, enabled = !exporting,
+                    label = { Text("右下角文字水印 · 可选") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(exif, { exif = it }, enabled = !exporting)
+                    Text("保留 EXIF 拍摄信息")
+                }
+                Text("仅写入可读取的相机、镜头、时间和曝光参数，不含定位及序列号。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
-            Button(onClick = { onExport(format, quality.roundToInt()) }, enabled = !exporting) {
+            Button(onClick = {
+                onExport(ExportOptions(format, quality.roundToInt(), size.toIntOrNull() ?: 0, name, mark, exif))
+            }, enabled = !exporting && valid) {
                 if (exporting) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text("正在导出", Modifier.padding(start = 8.dp))

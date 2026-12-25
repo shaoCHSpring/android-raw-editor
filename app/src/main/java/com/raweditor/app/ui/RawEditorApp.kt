@@ -77,7 +77,10 @@ fun RawEditorApp() {
         val groups = rememberScrollState()
         var lastPhoto by remember { mutableStateOf<Route.Editor?>(null) }
         var gear by remember { mutableStateOf(TransformOrigin(1f, 0f)) }
-        val back: () -> Unit = { route = Route.Library }
+        val back: () -> Unit = {
+            if (route is Route.Editor) libraryVm.refresh()
+            route = Route.Library
+        }
         BackHandler(enabled = route != Route.Library, onBack = back)
 
         SharedTransitionLayout {
@@ -113,6 +116,8 @@ fun RawEditorApp() {
                     Route.Library -> LibraryScreen(
                         viewModel = libraryVm,
                         grid = grid,
+                        defaultFormat = settings.exportFormat,
+                        defaultQuality = settings.exportQuality,
                         groupScroll = groups,
                         sharedPhoto = sharedPhoto,
                         returningId = lastPhoto?.photo?.id,
@@ -143,6 +148,8 @@ fun RawEditorApp() {
                         EditorScreen(
                             viewModel = vm,
                             photo = r.photo,
+                            clipboard = libState.clipboard,
+                            onCopy = libraryVm::copyEdits,
                             thumbnail = r.thumb,
                             photoMotion = sharedPhoto(r.photo.id),
                             defaultFormat = settings.exportFormat,

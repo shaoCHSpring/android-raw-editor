@@ -38,6 +38,7 @@ object ToneProcessor {
     class RowTone(
         private val shadows: FloatArray?,
         private val lut: IntArray?,
+        private val contrastDelta: IntArray?,
         private val vibrance: Float,
         private val saturation: Float,
     ) {
@@ -64,6 +65,24 @@ object ToneProcessor {
                         row[i + 1] = (g * gain).roundToInt()
                         row[i + 2] = (b * gain).roundToInt()
                     }
+                    i += 3
+                }
+            }
+            if (contrastDelta != null) {
+                var i = offset
+                val end = offset + pixels * 3
+                while (i < end) {
+                    val r = row[i]
+                    val g = row[i + 1]
+                    val b = row[i + 2]
+                    val y = (54 * r + 183 * g + 19 * b + 128) ushr 8
+                    val delta = contrastDelta[y]
+                    // 三通道等量移动，保留通道差。最多使用一半余量，避免某个通道先溢出。
+                    val shift = if (delta > 0) minOf(delta, (65535 - maxOf(r, g, b)) / 2)
+                        else maxOf(delta, -(minOf(r, g, b) / 2))
+                    row[i] = r + shift
+                    row[i + 1] = g + shift
+                    row[i + 2] = b + shift
                     i += 3
                 }
             }
@@ -96,14 +115,26 @@ object ToneProcessor {
     /** 为给定参数准备行级处理器（isToneNeutral 时返回 null）。 */
     suspend fun prepare(p: EditParameters): RowTone? {
         if (p.isToneNeutral) return null
-        val lut = if (p.exposure != 0f || p.contrast != 0f || p.highlights != 0f ||
+        val lut = if (p.exposure != 0f || p.highlights != 0f ||
             p.whites != 0f || p.blacks != 0f || !p.isDefaultCurve) buildLut(p) else null
         // 黑点固定，至 50% 亮度平滑衰减到单位增益，斜率也回到零。
         val shadows = if (p.shadows == 0f) null else FloatArray(32768) { i ->
             val weight = 1.0 - i / 32768.0
             2.0.pow(p.shadows * 1.35 * weight * weight).toFloat()
         }
-        return RowTone(shadows, lut, p.vibrance, p.saturation)
+        return RowTone(shadows, lut, contrastTable(p.contrast), p.vibrance, p.saturation)
+    }
+
+    /** 中灰固定，黑白两端斜率回到 1。滑杆中段变化更细，正负方向对称。 */
+    private fun contrastTable(value: Float): IntArray? {
+        if (value == 0f) return null
+        val c = value.coerceIn(-1f, 1f).toDouble()
+        val strength = 0.70 * c * (0.65 + 0.35 * abs(c))
+        return IntArray(65536) { i ->
+            val x = i / 65535.0
+            val weight = 4.0 * x * (1.0 - x)
+            (strength * (i - 32767.5) * weight * weight).roundToInt()
+        }
     }
 
     // ---------------- LUT ----------------
@@ -113,11 +144,6 @@ object ToneProcessor {
         val lut = IntArray(65536)
 
         val exposureGain = 2.0.pow(p.exposure.toDouble())
-        val contrastFactor = if (p.contrast >= 0f) {
-            1.0 + p.contrast * 1.5
-        } else {
-            1.0 / (1.0 - p.contrast * 1.5)
-        }
         // 正值提亮高光、负值压暗（手机修图习惯）
         val hlPow = 2.0.pow((-p.highlights * 0.9).toDouble())
         // 白色点↑提亮、黑色点↑压暗
@@ -125,7 +151,6 @@ object ToneProcessor {
 
         for (i in 0 until 65536) {
             var v = i / 65535.0 * exposureGain
-            v = 0.5 + (v - 0.5) * contrastFactor
             // 只在高光参数非零时改变上半段；中性时保持恒等映射。
             if (p.highlights != 0f && v > 0.5) {
                 val hi = 0.5 + (v - 0.5).pow(hlPow)

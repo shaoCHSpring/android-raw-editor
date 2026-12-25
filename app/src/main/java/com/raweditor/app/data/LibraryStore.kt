@@ -43,6 +43,13 @@ class LibraryStore(private val context: Context) {
         )
     }
 
+    suspend fun mark(ids: Set<String>, rating: Int?, favorite: Boolean?) = mutex.withLock {
+        val index = readLocked()
+        writeLocked(index.copy(photos = index.photos.map {
+            if (it.id !in ids) it else it.copy(rating = rating ?: it.rating, favorite = favorite ?: it.favorite)
+        }))
+    }
+
     /** 删除照片记录及其文件 */
     suspend fun deletePhotos(ids: Set<String>) {
         val toDelete = mutex.withLock {
@@ -108,6 +115,8 @@ class LibraryStore(private val context: Context) {
                             importedAt = o.optLong("importedAt"),
                             groupId = o.optString("groupId", "").ifBlank { null },
                             sizeBytes = o.optLong("sizeBytes"),
+                            rating = o.optInt("rating").coerceIn(0, 5),
+                            favorite = o.optBoolean("favorite", false),
                         )
                     )
                 }
@@ -147,6 +156,8 @@ class LibraryStore(private val context: Context) {
                     .put("importedAt", p.importedAt)
                     .put("groupId", p.groupId ?: "")
                     .put("sizeBytes", p.sizeBytes)
+                    .put("rating", p.rating)
+                    .put("favorite", p.favorite)
             )
         }
         val groupsArr = JSONArray()
