@@ -4,21 +4,7 @@
 
 ### 支持哪些相机和 RAW？
 
-核心目标是佳能 CR2 / CR3（含 C-RAW）。当前内置 LibRaw 0.21.3 相机表，覆盖 EOS R / RP / R3 / R5 / R6 / R7 / R10、M6 Mark II、M50 Mark II、1D X Mark III 及更早机型。
-
-R6 Mark II、R8、R50、R100、R5 Mark II、R1 等较新机型不在 0.21.3 的相机表中，会提示不支持。升级 LibRaw 到更新版本才可能解决。
-
-其他相机 RAW（NEF / ARW / RAF / DNG 等）入口不限制，可以尝试；能否成功取决于 LibRaw 是否认识该机型，不属于主要支持范围。详见 [FORMATS.md](FORMATS.md)。
-
-### CR3 的 HDR / HEIF 变体为什么打不开？
-
-部分新机型录制的 CR3 HDR 变体使用 HEVC 编码，LibRaw 0.21.3 无法解包。应用会提示：
-
-```text
-RAW 数据解包失败：可能是 HDR/HEIF 变体、该机型暂未被此版本 LibRaw 支持，或文件已损坏
-```
-
-需要先在电脑上转换为普通 RAW 或 JPEG/TIFF。
+支持多品牌混合导入。机型与压缩方式限制见 [格式说明](FORMATS.md)。HDR / HEIF 不能作为普通 CR3 RAW 解码，请选择相机保存的 RAW 或 C-RAW 原片。
 
 ### C-RAW 是有损的吗？和 HEVC 是一回事吗？
 
@@ -39,7 +25,7 @@ C-RAW 是佳能的压缩 RAW（CRX 小波），不是 HEVC，也不是 HDR/HEIF�
 
 ### 删除照片会删掉我的 SD 卡原图吗？
 
-不会。照片库删除的是应用内副本和缩略图；你导入前的原始文件没有被移动或修改。删除确认框里的“原图文件会一起删除”指的是应用内这份副本。
+不会。移入回收站后，可在照片库的「整理 → 回收站」恢复。永久删除只移除应用内的副本和记录。
 
 ### 为什么卸载应用后照片库没了？
 
@@ -130,7 +116,7 @@ Android/data/com.raweditor.app/files/Pictures/CanonRawEditor/
 ## 许可
 
 - 应用层代码（Kotlin / Compose、JNI 桥接、CMake 脚本等）采用 **MIT License**，见根目录 [LICENSE](../LICENSE)。
-- `app/src/main/cpp/LibRaw-0.21.3/` 与 `LibRaw-cmake-master/` 遵循 LibRaw 原始许可：**LGPL 2.1 / CDDL 1.0**。
+- `app/src/main/cpp/LibRaw-0.22.3/` 与 `LibRaw-cmake-master/` 遵循 LibRaw 原始许可：**LGPL 2.1 / CDDL 1.0**。
 - 本项目静态链接 LibRaw。若再分发 APK，请遵守 LGPL 关于静态链接的条款（提供可重链接的目标文件/源码，或改为动态链接）；详见 [README](../README.md) 的许可说明。以上不构成法律意见。
 
 ## 相关文档

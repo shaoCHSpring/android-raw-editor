@@ -12,11 +12,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF90DED1), onPrimary = Color(0xFF003731),
+    primary = Color(0xFF85E4CE), onPrimary = Color(0xFF003731),
     primaryContainer = Color(0xFF204C46), onPrimaryContainer = Color(0xFFB3F5E9),
     secondaryContainer = Color(0xFF214B46), onSecondaryContainer = Color(0xFFBAF5E9),
-    background = Color(0xFF101112), onBackground = Color(0xFFF1F3F4),
-    surface = Color(0xFF1B1D1F), onSurface = Color(0xFFF1F3F4),
+    background = Color(0xFF101214), onBackground = Color(0xFFF1F3F4),
+    surface = Color(0xFF191C20), onSurface = Color(0xFFF1F3F4),
     surfaceVariant = Color(0xFF292C2F), onSurfaceVariant = Color(0xFFBCC2C6),
     surfaceContainerHigh = Color(0xFF25282B), surfaceContainerLow = Color(0xFF191B1D),
     outline = Color(0xFF80878B), outlineVariant = Color(0xFF383D40),
@@ -26,7 +26,7 @@ private val LightColors = lightColorScheme(
     primary = Color(0xFF00695F), onPrimary = Color.White,
     primaryContainer = Color(0xFFC1F0E6), onPrimaryContainer = Color(0xFF004D45),
     secondaryContainer = Color(0xFFC1F0E6), onSecondaryContainer = Color(0xFF004D45),
-    background = Color(0xFFF3F5F6), onBackground = Color(0xFF191C1E),
+    background = Color(0xFFF5F7F8), onBackground = Color(0xFF191C1E),
     surface = Color.White, onSurface = Color(0xFF191C1E),
     surfaceVariant = Color(0xFFE6EAEC), onSurfaceVariant = Color(0xFF515A5F),
     surfaceContainerHigh = Color.White, surfaceContainerLow = Color(0xFFF8FAFB),

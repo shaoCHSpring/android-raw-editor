@@ -23,3 +23,4 @@ keystore.properties
 *.apk
 *.p12
 *.pfx
+autom4te.cache/

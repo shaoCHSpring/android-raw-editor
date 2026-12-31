@@ -111,6 +111,7 @@ class LibraryStore(private val context: Context) {
                             height = o.optInt("height"),
                             flip = o.optInt("flip"),
                             iso = o.optInt("iso"),
+                            make=o.optString("make"), model=o.optString("model"), lens=o.optString("lens"),
                             capturedAt = o.optLong("capturedAt"),
                             importedAt = o.optLong("importedAt"),
                             groupId = o.optString("groupId", "").ifBlank { null },
@@ -152,6 +153,7 @@ class LibraryStore(private val context: Context) {
                     .put("height", p.height)
                     .put("flip", p.flip)
                     .put("iso", p.iso)
+                    .put("make",p.make).put("model",p.model).put("lens",p.lens)
                     .put("capturedAt", p.capturedAt)
                     .put("importedAt", p.importedAt)
                     .put("groupId", p.groupId ?: "")

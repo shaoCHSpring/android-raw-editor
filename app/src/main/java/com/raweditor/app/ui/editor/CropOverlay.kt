@@ -1,7 +1,9 @@
 package com.raweditor.app.ui.editor
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.*
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -26,27 +28,63 @@ fun CropOverlay(
 ) {
     val rect = crop.rect ?: CropRect(0f, 0f, 1f, 1f)
 
-    Canvas(
-        modifier.pointerInput(crop, aspect) {
-            detectTransformGestures { _, pan, zoom, _ ->
-                var left = rect.left + pan.x / size.width
-                var top = rect.top + pan.y / size.height
-                var w = rect.width
-                var h = rect.height
-                if (zoom != 1f) {
-                    w = (w * zoom).coerceIn(0.08f, 1f)
-                    h = (h * zoom).coerceIn(0.08f, 1f)
-                    val r = aspect.ratio
-                    if (r != null) {
-                        if (w / h > r) w = h * r else h = w / r
+    val latest = androidx.compose.runtime.rememberUpdatedState(crop)
+    val change = androidx.compose.runtime.rememberUpdatedState(onCropChange)
+    Canvas(modifier.pointerInput(aspect, crop.quarterTurns) {
+        awaitEachGesture {
+            val down = awaitFirstDown(false)
+            val initial = latest.value
+            val start = initial.rect ?: CropRect(0f,0f,1f,1f)
+            val w = size.width.toFloat()
+            val h = size.height.toFloat()
+            val x = down.position.x/w
+            val y = down.position.y/h
+            val left = x < (start.left+start.right)/2
+            val top = y < (start.top+start.bottom)/2
+            val anchorX = if (left) start.right else start.left
+            val anchorY = if (top) start.bottom else start.top
+            val hit = 26.dp.toPx()
+            var corner = abs(x-(if (left) start.left else start.right))*w < hit &&
+                abs(y-(if (top) start.top else start.bottom))*h < hit
+            var box = start
+            do {
+                val event = awaitPointerEvent()
+                if (event.changes.size > 1) corner = false
+                val pan = event.calculatePan()
+                val zoom = event.calculateZoom()
+                if (pan != Offset.Zero || zoom != 1f) {
+                    if (corner) {
+                        val sx = if (left) -1f else 1f
+                        val sy = if (top) -1f else 1f
+                        val mw = if (left) anchorX else 1-anchorX
+                        val mh = if (top) anchorY else 1-anchorY
+                        var bw = (box.width+sx*pan.x/w).coerceIn(minOf(.06f,mw),mw)
+                        var bh = (box.height+sy*pan.y/h).coerceIn(minOf(.06f,mh),mh)
+                        if (aspect.ratio != null) {
+                            val k = if (abs(pan.x)>abs(pan.y)) bw/start.width else bh/start.height
+                            val limit = minOf(mw/start.width,mh/start.height)
+                            val factor = k.coerceIn(minOf(limit,.06f/maxOf(start.width,start.height)),limit)
+                            bw = start.width*factor
+                            bh = start.height*factor
+                        }
+                        val ex = (anchorX+sx*bw).coerceIn(0f,1f)
+                        val ey = (anchorY+sy*bh).coerceIn(0f,1f)
+                        box = CropRect(minOf(ex,anchorX),minOf(ey,anchorY),maxOf(ex,anchorX),maxOf(ey,anchorY))
+                    } else {
+                        val maxSide = maxOf(box.width,box.height)
+                        val k = zoom.coerceIn(minOf(1f,.06f/maxSide),1f/maxSide)
+                        val bw = minOf(1f,box.width*k)
+                        val bh = minOf(1f,box.height*k)
+                        val l = (box.left+(box.width-bw)/2+pan.x/w).coerceIn(0f,1-bw)
+                        val t = (box.top+(box.height-bh)/2+pan.y/h).coerceIn(0f,1-bh)
+                        box = CropRect(l,t,l+bw,t+bh)
                     }
+                    change.value(initial.copy(rect=box))
+                    event.changes.forEach { it.consume() }
                 }
-                left = left.coerceIn(0f, 1f - w)
-                top = top.coerceIn(0f, 1f - h)
-                onCropChange(crop.copy(rect = CropRect(left, top, left + w, top + h)))
-            }
+            } while (event.changes.any { it.pressed })
         }
-    ) {
+    }) {
         val l = rect.left * size.width
         val t = rect.top * size.height
         val r = rect.right * size.width
@@ -59,6 +97,11 @@ fun CropOverlay(
         drawRect(mask, topLeft = Offset(r, t), size = Size(size.width - r, b - t))
         // 边框
         drawRect(Color.White, topLeft = Offset(l, t), size = Size(r - l, b - t), style = Stroke(2f))
+        val arm = minOf(16.dp.toPx(),(r-l)/3,(b-t)/3)
+        for (x in listOf(l,r)) for (y in listOf(t,b)) {
+            drawLine(Color.White,Offset(x,y),Offset(x+if(x==l) arm else -arm,y),4.dp.toPx())
+            drawLine(Color.White,Offset(x,y),Offset(x,y+if(y==t) arm else -arm),4.dp.toPx())
+        }
         // 三分线
         val grid = Color(0x88FFFFFF)
         for (i in 1..2) {

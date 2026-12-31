@@ -12,6 +12,7 @@ class PhotoEdits(private val context: Context) {
     fun snapshot(): Map<String, EditParameters> = prefs.all.mapValues { EditCodec.decode(it.value as? String) }
 
     fun save(id: String, params: EditParameters) {
+        context.getSharedPreferences("last_edit",0).edit().putLong(id,System.currentTimeMillis()).apply()
         if (params == EditParameters()) remove(id)
         else {
             prefs.edit().putString(id, EditCodec.encode(params)).apply()

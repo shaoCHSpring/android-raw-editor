@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 object CropProcessor {
 
     fun apply(src: Bitmap, crop: CropState, baseRotation: Int): Bitmap {
-        var bmp = src
+        var bmp = warpPhoto(src,crop)
         val total = ((crop.quarterTurns * 90) + baseRotation) % 360
         if (total != 0) {
             bmp = rotate(bmp, total)
@@ -34,7 +34,8 @@ object CropProcessor {
      * 调用后不要再使用 src。
      */
     fun applyOneShot(src: Bitmap, crop: CropState, baseRotation: Int): Bitmap {
-        var bmp = src
+        var bmp = warpPhoto(src,crop)
+        if (bmp !== src) src.recycle()
         val total = ((crop.quarterTurns * 90) + baseRotation) % 360
         if (total != 0) {
             val rotated = rotate(bmp, total)

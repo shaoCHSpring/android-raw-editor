@@ -21,6 +21,7 @@ data class LibraryPhoto(
     val sizeBytes: Long,
     val rating: Int = 0,
     val favorite: Boolean = false,
+    val make:String="", val model:String="", val lens:String="",
 )
 
 /** 照片分组（单分组模型：一张照片只属于一个组） */

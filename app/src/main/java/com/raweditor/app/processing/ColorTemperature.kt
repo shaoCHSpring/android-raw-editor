@@ -82,6 +82,31 @@ object ColorTemperature {
         )
     }
 
+    /** 根据相机白平衡预览估算校正量。用对数通道比消去曝光，近似补偿显示伽马。 */
+    fun neutralize(r: Float, g: Float, b: Float): Pair<Float, Float>? {
+        if (minOf(r,g,b) < 14f || maxOf(r,g,b) > 245f) return null
+        val red = 1.8f * ln(g / r)
+        val blue = 1.8f * ln(g / b)
+        var best = Float.MAX_VALUE
+        var result = 0f to 0f
+        for (i in -100..100) {
+            val temp = i / 100f
+            val gains = relativeGains(temp, 0f)
+            val dr = red - ln(gains[0] / gains[1])
+            val db = blue - ln(gains[2] / gains[1])
+            val amplitude = .3f * ln(2f)
+            val move = ((dr + db) / 2f).coerceIn(-amplitude, amplitude)
+            val error = (dr-move)*(dr-move) + (db-move)*(db-move)
+            if (error < best) {
+                best = error
+                val value = move / amplitude
+                val tint = (kotlin.math.sqrt(.45f*.45f + 2.2f*abs(value)) - .45f) / 1.1f
+                result = temp to (kotlin.math.sign(value) * tint.coerceIn(0f,1f))
+            }
+        }
+        return result
+    }
+
     /** 相机实际增益已按同一尺度归一化。G1 和 G2 同步调节，保留原始比例。 */
     fun cameraGains(base: FloatArray, temperature: Float, tint: Float): FloatArray {
         val rel = relativeGains(temperature, tint)

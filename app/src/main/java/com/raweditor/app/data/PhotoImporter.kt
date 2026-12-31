@@ -20,6 +20,7 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
         val failed: Int,
         val cancelled: Boolean,
         val error: String?,
+        val issues: List<String> = emptyList(),
     )
 
     @Volatile
@@ -32,7 +33,7 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
     suspend fun import(
         uris: List<Uri>,
         onProgress: (Progress) -> Unit,
-        onFileDone: suspend (LibraryPhoto) -> Unit,
+        onFileDone: suspend (LibraryPhoto,Uri) -> Unit,
     ): Result = withContext(Dispatchers.IO) {
         if (uris.isEmpty()) return@withContext Result(0, 0, false, null)
 
@@ -51,6 +52,7 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
 
         var done = 0
         var failed = 0
+        val issues = mutableListOf<String>()
         var imported = 0
         val total = uris.size
 
@@ -58,21 +60,36 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
             if (cancelled) return@withContext Result(imported, failed, true, null)
             val name = displayName(uri) ?: "raw_${index + 1}"
             onProgress(Progress(total, done, failed, name))
-            val photo = importOne(uri, name)
+            val photo = try {
+                importOne(uri, name)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                val reason = when {
+                    e is java.io.IOException || e is SecurityException -> "读取失败，请检查文件权限、空间和读卡器连接"
+                    name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","heic","heif","png","webp","mov","mp4") ->
+                        "请选择相机 RAW 原片，普通图片和视频不能作为 RAW 编辑"
+                    name.endsWith(".cr3",true) -> (e.message ?: "无法解析")+"。请确认是 RAW 或 C-RAW，非 HEIF。"
+                    name.endsWith(".nef",true) -> (e.message ?: "无法解析")+"。部分高效率压缩 NEF 不受支持。"
+                    else -> e.message ?: "原片不完整或暂不支持此编码"
+                }
+                if(issues.size<8) issues.add(name.take(80)+"\n"+reason)
+                null
+            }
             done++
             if (photo == null) {
                 failed++
             } else {
-                onFileDone(photo)
+                onFileDone(photo,uri)
                 imported++
             }
             onProgress(Progress(total, done, failed, name))
         }
-        Result(imported, failed, cancelled, null)
+        Result(imported, failed, cancelled, null, issues)
     }
 
     private suspend fun importOne(uri: Uri, name: String): LibraryPhoto? {
-        val ext = if (name.contains('.')) name.substringAfterLast('.').lowercase() else "raw"
+        val ext = if (name.contains('.')) name.substringAfterLast('.').lowercase().takeIf{it.matches(Regex("[a-z0-9]{1,10}"))} ?: "raw" else "raw"
         val id = "${System.currentTimeMillis()}_${(1000..9999).random()}"
         val target = File(store.photosDir, "$id.$ext")
 
@@ -83,14 +100,16 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
             target.length()
         }.getOrElse {
             target.delete()
-            return null
+            throw it
         }
 
         return try {
             val decoder = RawDecoder.open(target.absolutePath)
-            val info = decoder.info(name)
-            val thumbBytes = decoder.thumbnail()
-            decoder.close()
+            val (info,thumbBytes) = try {
+                decoder.info(name) to decoder.thumbnail()
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable){ decoder.close() }
+            }
             val thumbFile = File(store.thumbsDir, "$id.jpg")
             // 缩略图统一规范化：两级解码（长边 ≤1024 再精读到 ≤512）、
             // 按 flip 旋转直立、JPEG 85 重压缩覆盖写。
@@ -108,6 +127,7 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
                 height = info.height,
                 flip = info.flip,
                 iso = info.iso,
+                make = info.make, model = info.model, lens = info.lens,
                 capturedAt = info.capturedAt,
                 importedAt = System.currentTimeMillis(),
                 groupId = null,
@@ -115,7 +135,7 @@ class PhotoImporter(private val context: Context, private val store: LibraryStor
             )
         } catch (e: Exception) {
             target.delete()
-            null
+            throw e
         }
     }
 

@@ -24,9 +24,12 @@ data class RawFileInfo(
     val model: String = "",
     val lens: String = "",
 ) {
+    val cameraName: String get() = if (model.startsWith(make,true)) model else (make+" "+model).trim()
+    val equipmentLabel: String get() = listOf(cameraName,lens).filter{it.isNotBlank()}.joinToString(" · ")
     /** 快门显示文本，如 1/125s、2.5s */
     val shutterText: String
-        get() = if (shutterMs <= 0) "—" else {
+        get() = if (shutterMicros in 1..999999) "1/"+(1000000f/shutterMicros).roundToInt()+"s"
+        else if (shutterMs <= 0) "—" else {
             val s = shutterMs / 1000.0
             if (s >= 1.0) "${s}s" else "1/${(1000.0 / shutterMs).roundToInt()}s"
         }

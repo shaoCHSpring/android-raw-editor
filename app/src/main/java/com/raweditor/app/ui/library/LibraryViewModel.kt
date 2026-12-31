@@ -2,6 +2,8 @@ package com.raweditor.app.ui.library
 
 import android.app.Application
 import android.net.Uri
+import com.raweditor.app.data.*
+import kotlinx.coroutines.*
 import com.raweditor.app.data.ExportOptions
 import com.raweditor.app.data.PhotoEdits
 import com.raweditor.app.data.PhotoRenderer
@@ -25,13 +27,24 @@ import java.util.Locale
 const val GROUP_ALL = "__all__"
 const val GROUP_UNGROUPED = "__ungrouped__"
 
+const val ALBUM_PREFIX = "__shot_month__"
+fun shotMonth(photo: LibraryPhoto): String {
+    if (photo.capturedAt <= 0) return "日期未知"
+    return java.time.Instant.ofEpochMilli(photo.capturedAt).atZone(java.time.ZoneId.systemDefault())
+        .let { java.time.YearMonth.from(it).toString() }
+}
+
 const val FAVORITES = "__favorites__"
 const val EDITED = "__edited__"
 const val RATED = "__rated__"
 
-data class BatchProgress(val done: Int, val total: Int, val filename: String, val stopping: Boolean = false)
+data class BatchProgress(val done: Int, val total: Int, val filename: String, val stopping: Boolean = false,val paused:Boolean=false)
 
 data class LibraryUiState(
+    val trash:List<LibraryPhoto> = emptyList(),
+    val query:String="", val sort:String="默认", val reverse:Boolean=false,
+    val duplicates:Set<String>?=null,val checking:Boolean=false,
+    val edited:Map<String,Long> = emptyMap(), val waiting:Int=0,
     val clipboard: EditParameters? = null,
     val edits: Map<String, EditParameters> = emptyMap(),
     val batch: BatchProgress? = null,
@@ -43,19 +56,36 @@ data class LibraryUiState(
     val importProgress: PhotoImporter.Progress? = null,
     val importing: Boolean = false,
     val message: String? = null,
+    val importIssues:String? = null,
 ) {
     /** 当前分组下的照片（按导入时间倒序） */
     val visiblePhotos: List<LibraryPhoto>
-        get() = when (selectedGroup) {
+        get() = ordered(when (selectedGroup) {
             GROUP_ALL -> index.photos.sortedByDescending { it.importedAt }
             FAVORITES -> index.photos.filter { it.favorite }.sortedByDescending { it.importedAt }
             EDITED -> index.photos.filter { it.id in edits }.sortedByDescending { it.importedAt }
             RATED -> index.photos.filter { it.rating > 0 }.sortedByDescending { it.rating }
             GROUP_UNGROUPED -> index.photos.filter { it.groupId == null }
                 .sortedByDescending { it.importedAt }
-            else -> index.photos.filter { it.groupId == selectedGroup }
+            else -> if (selectedGroup.startsWith(ALBUM_PREFIX)) index.photos
+                .filter { shotMonth(it) == selectedGroup.removePrefix(ALBUM_PREFIX) }
+                .sortedByDescending { it.capturedAt }
+            else index.photos.filter { it.groupId == selectedGroup }
                 .sortedByDescending { it.importedAt }
+        })
+    private fun ordered(input:List<LibraryPhoto>):List<LibraryPhoto>{
+        val list=input.filter{ (query.isBlank() || listOf(it.name,it.make,it.model,it.lens).joinToString(" ").contains(query.trim(),true)) && (duplicates==null || it.id in duplicates) }
+        val result=when(sort){
+            "文件名"->list.sortedBy{it.name.lowercase()}
+            "最近导入"->list.sortedByDescending{it.importedAt}
+            "最近编辑"->list.filter{it.id in edits}.sortedByDescending{edited[it.id]?:0L}
+            "拍摄时间"->list.sortedByDescending{it.capturedAt}
+            "文件大小"->list.sortedByDescending{it.sizeBytes}
+            "星级"->list.sortedByDescending{it.rating}
+            else->list
         }
+        return if(reverse)result.reversed() else result
+    }
 
     val currentGroupName: String
         get() = when (selectedGroup) {
@@ -72,7 +102,35 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val photoEdits = PhotoEdits(app)
     private var importer: PhotoImporter? = null
 
-    private val _state = MutableStateFlow(LibraryUiState())
+    private val bin=app.getSharedPreferences("trash",0)
+    private val prefs=app.getSharedPreferences("library_order",0)
+    private val dates=app.getSharedPreferences("last_edit",0)
+    private val _state = MutableStateFlow(LibraryUiState(sort=prefs.getString("sort","默认")!!,reverse=prefs.getBoolean("reverse",false)))
+    fun order(query:String,sort:String,reverse:Boolean){
+        prefs.edit().putString("sort",sort).putBoolean("reverse",reverse).apply()
+        _state.update{it.copy(query=query,sort=sort,reverse=reverse,selection=emptySet())}
+    }
+    fun duplicates(){
+        if(state.value.checking)return
+        if(state.value.duplicates!=null){_state.update{it.copy(duplicates=null,selection=emptySet())};return}
+        _state.update{it.copy(checking=true)}
+        viewModelScope.launch {
+            val found=withContext(Dispatchers.IO){
+                state.value.index.photos.groupBy{it.sizeBytes}.values.filter{it.size>1}.flatMap { group->
+                    group.groupBy{it.digest(getApplication())}.filter{it.key!=null && it.value.size>1}.values.flatten()
+                }.map{it.id}.toSet()
+            }
+            _state.update{it.copy(checking=false,duplicates=found.takeIf{it.isNotEmpty()},message="找到 ${found.size} 张重复照片",selection=emptySet(),selectedGroup=GROUP_ALL,query="")}
+        }
+    }
+    fun recover(ids:Set<String>,erase:Boolean){
+        val valid=ids.intersect(state.value.trash.map{it.id}.toSet())
+        viewModelScope.launch {
+            if(erase) store.deletePhotos(valid)
+            bin.edit().apply {valid.forEach{remove(it)}}.apply()
+            refresh()
+        }
+    }
     val state = _state.asStateFlow()
 
     init {
@@ -83,11 +141,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val idx = store.load()
             val records = photoEdits.snapshot()
-            _state.update { it.copy(loading = false, index = idx, edits = records) }
+            _state.update { it.copy(loading = false, index = idx.copy(photos=idx.photos.filterNot{p->bin.contains(p.id)}), trash=idx.photos.filter{p->bin.contains(p.id)}, edited=idx.photos.associate{p->p.id to dates.getLong(p.id,0)}, edits = records) }
         }
     }
 
-    fun copyEdits(params: EditParameters) = _state.update { it.copy(clipboard = params) }
+    fun copyEdits(params: EditParameters) = _state.update { it.copy(clipboard = params.copy(masks = emptyList())) }
 
     fun copySelected() {
         val id = state.value.selection.singleOrNull() ?: return
@@ -99,7 +157,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val clip = state.value.clipboard ?: return
         val ids = state.value.selection
         ids.forEach { id ->
-            val result = if (includeCrop) clip else clip.copy(crop = photoEdits.read(id).crop)
+            val target = photoEdits.read(id)
+            val result = clip.copy(crop = if (includeCrop) clip.crop else target.crop, masks = target.masks)
             photoEdits.save(id, result)
         }
         _state.update { it.copy(selection = emptySet(), edits = photoEdits.snapshot(),
@@ -111,32 +170,74 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             store.mark(ids, rating, favorite)
             val updated = store.load()
-            _state.update { it.copy(index = updated, selection = emptySet(), message = "已更新 ${ids.size} 张照片") }
+            _state.update { it.copy(index = updated.copy(photos=updated.photos.filterNot{p->bin.contains(p.id)}), selection = emptySet(), message = "已更新 ${ids.size} 张照片") }
         }
     }
 
+    private val tasks=java.util.concurrent.ConcurrentLinkedQueue<Pair<List<LibraryPhoto>,ExportOptions>>()
+    fun pauseBatch()=_state.update{it.copy(batch=it.batch?.copy(paused=!it.batch.paused))}
     fun stopBatch() = _state.update { it.copy(batch = it.batch?.copy(stopping = true)) }
 
     fun exportSelected(options: ExportOptions) {
         val s = state.value
         val photos = s.visiblePhotos.filter { it.id in s.selection }
-        if (photos.isEmpty() || s.batch != null) return
+        if(photos.isEmpty())return
+        tasks.add(photos to options)
+        _state.update{it.copy(selection=emptySet(),waiting=tasks.size)}
+        if(s.batch==null) nextBatch()
+    }
+    private fun nextBatch(){
+        val (photos,options)=tasks.poll() ?: return
+        _state.update{it.copy(waiting=tasks.size)}
         _state.update { it.copy(batch = BatchProgress(0, photos.size, photos.first().name)) }
-        viewModelScope.launch {
+        com.raweditor.app.data.ExportService.launch(getApplication(),{
+            _state.update { it.copy(batch=null,message="无法启动导出，请稍后再试") }
+        }) {
+            val outputs=arrayListOf<Uri>()
             var saved = 0
             val failed = mutableSetOf<String>()
             var failure = ""
             try {
                 PhotoRenderer.queue.lock()
                 try {
-                    for ((i, photo) in photos.withIndex()) {
+                    if(options.design.columns>0){
+                        suspend fun assemble():SavedPhoto {
+                            val (bmp,meta)=withContext(Dispatchers.Default){ PhotoRenderer.collage(getApplication(),photos,options,false){i->
+                                while(state.value.batch?.let{it.paused&&!it.stopping}==true)delay(200)
+                                check(state.value.batch?.stopping!=true){"已停止"}
+                                progress(i,photos.size)
+                                _state.update{it.copy(batch=it.batch?.copy(done=i,filename=photos[i].name))}
+                            }
+                            }
+                            return withContext(Dispatchers.Default){
+                                val final=FileExporter.finish(bmp,options.copy(recipe="组图 · ${photos.size} 张"),meta)
+                                try{FileExporter.save(getApplication(),final,meta,options.copy(exif=false))}finally{final.recycle()}
+                            }
+                        }
+                        try{
+                            val made=try{assemble()}catch(e:Exception){
+                                if(e is CancellationException || state.value.batch?.stopping==true)throw e
+                                delay(800);assemble()
+                            }
+                            outputs.add(made.uri);saved=photos.size
+                        }catch(e:Exception){failed.addAll(photos.map{it.id});failure=e.message.orEmpty()}
+                        catch(e:OutOfMemoryError){failed.addAll(photos.map{it.id});failure="内存不足"}
+                    } else for ((i, photo) in photos.withIndex()) {
+                        while(state.value.batch?.let{it.paused&&!it.stopping}==true) delay(200)
                         if (state.value.batch?.stopping == true) break
+                        progress(i,photos.size)
                         _state.update { it.copy(batch = it.batch?.copy(done = i, filename = photo.name)) }
                         try {
-                            PhotoRenderer.withPhoto(photo) { d ->
+                            suspend fun attempt()=PhotoRenderer.withPhoto(photo) { d ->
                                 PhotoRenderer.export(getApplication(), d, d.info(photo.name),
                                     photoEdits.read(photo.id), options.copy(number = if (photos.size > 1) i + 1 else 0))
                             }
+                            val output=try{attempt()}catch(e:CancellationException){throw e}catch(e:Exception){
+                                _state.update { it.copy(batch=it.batch?.copy(filename="正在重试 · "+photo.name)) }
+                                delay(800)
+                                attempt()
+                            }
+                            outputs.add(output.uri)
                             saved++
                         } catch (e: CancellationException) {
                             throw e
@@ -152,10 +253,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 } finally { PhotoRenderer.queue.unlock() }
             } finally {
                 val skipped = photos.size - saved - failed.size
-                val msg = "已导出 $saved 张" +
+                val msg = (if(options.design.columns>0 && saved>0)"已导出 1 张组图" else "已导出 $saved 张") +
                     (if (failed.isEmpty()) "" else "，失败 ${failed.size} 张（$failure）") +
                     (if (skipped > 0) "，未处理 $skipped 张" else "")
-                _state.update { it.copy(batch = null, selection = failed.toSet(), message = msg) }
+                result=msg
+                if(options.share && outputs.isNotEmpty()) com.raweditor.app.data.ExportService.shares.trySend(outputs)
+                _state.update { it.copy(batch = null, selection = if(it.selection.isEmpty()) failed.toSet() else it.selection, message = msg) }
+                viewModelScope.launch { yield(); if(state.value.batch==null)nextBatch() }
             }
         }
     }
@@ -169,7 +273,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearSelection() = _state.update { it.copy(selection = emptySet()) }
 
-    fun importFiles(uris: List<Uri>) {
+    fun importFiles(uris: List<Uri>,card:Boolean=false) {
         if (_state.value.importing || uris.isEmpty()) return
         val imp = PhotoImporter(getApplication(), store)
         importer = imp
@@ -180,12 +284,27 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     importProgress = PhotoImporter.Progress(uris.size, 0, 0, ""),
                 )
             }
+            val ctx=getApplication<Application>()
+            val unique=if(!card)uris else withContext(Dispatchers.IO){
+                val groups=state.value.index.photos.groupBy{it.sizeBytes}
+                val seen=hashSetOf<String>()
+                uris.filter{u->
+                    val size=runCatching{ctx.contentResolver.openFileDescriptor(u,"r")?.use{it.statSize}}.getOrNull()
+                    val candidates=groups[size].orEmpty()
+                    val sum=runCatching{ctx.contentResolver.openInputStream(u)?.let{digest(it)}}.getOrNull()
+                    val keep=sum==null || (seen.add(sum)&&candidates.none{it.digest(ctx)==sum})
+                    if(!keep) Review.read(ctx,u).copy(picked=false).write(ctx,u)
+                    keep
+                }
+            }
             val result = imp.import(
-                uris = uris,
+                uris = unique,
                 onProgress = { p -> _state.update { it.copy(importProgress = p) } },
-                onFileDone = { photo ->
+                onFileDone = { photo,u ->
                     val groupId = ensureDateGroup(photo.capturedAt)
-                    store.addPhoto(photo.copy(groupId = groupId))
+                    val mark=if(card)Review.read(ctx,u) else Review()
+                    store.addPhoto(photo.copy(groupId=groupId,rating=mark.stars,favorite=mark.heart))
+                    if(card)mark.copy(picked=false).write(ctx,u)
                 },
             )
             importer = null
@@ -197,7 +316,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 else -> "导入完成：${result.imported} 张"
             }
             _state.update {
-                it.copy(importing = false, importProgress = null, index = idx, message = msg)
+                it.copy(importing = false, importProgress = null,
+                    importIssues=if(result.issues.isEmpty())null else msg+"\n\n"+result.issues.joinToString("\n\n")+if(result.failed>8)"\n仅列出前 8 项" else "", index = idx.copy(photos=idx.photos.filterNot{p->bin.contains(p.id)}), message = msg+if(unique.size<uris.size)"，跳过重复 ${uris.size-unique.size} 张" else "")
             }
         }
     }
@@ -282,11 +402,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val sel = _state.value.selection
         if (sel.isEmpty()) return
         viewModelScope.launch {
-            store.deletePhotos(sel)
+            bin.edit().apply{sel.forEach{putLong(it,System.currentTimeMillis())}}.apply()
             refresh()
-            _state.update { it.copy(selection = emptySet(), message = "已删除 ${sel.size} 张") }
+            _state.update { it.copy(selection = emptySet(), message = "已移入回收站 ${sel.size} 张") }
         }
     }
 
+    fun dismissIssues() = _state.update { it.copy(importIssues = null) }
     fun dismissMessage() = _state.update { it.copy(message = null) }
 }

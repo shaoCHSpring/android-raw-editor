@@ -83,6 +83,33 @@ fun SettingsScreen(
                 }
             }
 
+            SectionTitle("编辑性能")
+            SettingsCard {
+                val ctx=androidx.compose.ui.platform.LocalContext.current
+                val prefs=remember { ctx.getSharedPreferences("editor_tools",0) }
+                val supported=android.os.Build.VERSION.SDK_INT>=33 && androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated
+                val gpu=remember { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("gpu",false)) }
+                Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("GPU 调色加速",style=MaterialTheme.typography.titleMedium)
+                        Text(if(supported) "拖动基础光效和饱和度时加速预览。复杂调整自动回退，松手后精算。"
+                             else "需要 Android 13 及以上和硬件加速",style=MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(supported && gpu.value,{
+                        gpu.value=it
+                        prefs.edit().putBoolean("gpu",it).apply()
+                    },enabled=supported)
+                }
+            }
+            val storageContext=androidx.compose.ui.platform.LocalContext.current
+            val memory=remember {storageContext.getSharedPreferences("editor_tools",0)}
+            val qualityMode=remember{androidx.compose.runtime.mutableIntStateOf(memory.getInt("previewEdge",0))}
+            SectionTitle("预览画质 · 下次打开照片生效")
+            ChoiceBar(listOf(1280,2048,0),qualityMode.intValue,{when(it){1280->"省内存";2048->"均衡";else->"高清"}}){
+                qualityMode.intValue=it
+                memory.edit().putInt("previewEdge",it).apply()
+            }
+            Text("省内存限制长边 1280，均衡 2048，高清采用 RAW 半尺寸。仅影响编辑预览。",style=MaterialTheme.typography.bodySmall)
             SectionTitle("默认导出设置")
             SettingsCard {
                 Column(Modifier.padding(12.dp)) {
@@ -114,13 +141,27 @@ fun SettingsScreen(
                 InfoRow("照片数量", "$photoCount 张")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                 InfoRow("原片大小", formatBytes(totalBytes))
+                val usage by androidx.compose.runtime.produceState<List<Long>>(emptyList(),storageContext){
+                    value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                        fun disk(dir:java.io.File)=dir.walkTopDown().filter{it.isFile}.sumOf{it.length()}
+                        val lib=java.io.File(storageContext.filesDir,"library")
+                        listOf(disk(java.io.File(lib,"photos")),disk(java.io.File(lib,"thumbs")),disk(storageContext.cacheDir),storageContext.filesDir.usableSpace)
+                    }
+                }
+                if(usage.size==4){
+                    InfoRow("回收站等原片",formatBytes((usage[0]-totalBytes).coerceAtLeast(0L)))
+                    InfoRow("缩略图",formatBytes(usage[1]))
+                    InfoRow("缓存目录",formatBytes(usage[2]))
+                    InfoRow("设备可用",formatBytes(usage[3]))
+                }
             }
 
+            CacheTools()
             SectionTitle("关于")
             SettingsCard {
-                InfoRow("版本", BuildConfig.VERSION_NAME)
+                InfoRow("版本", "${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                InfoRow("RAW 引擎", "LibRaw 0.21.3")
+                InfoRow("RAW 引擎", "LibRaw 0.22.3")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                 Text(
                     "照片与设置仅保存在本机。RAW 解码与调色全部在设备本地完成，不上传任何数据。",

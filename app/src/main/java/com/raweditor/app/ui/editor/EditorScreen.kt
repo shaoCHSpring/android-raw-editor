@@ -1,6 +1,11 @@
 package com.raweditor.app.ui.editor
 
 import android.graphics.Bitmap
+import com.raweditor.app.processing.project
+import com.raweditor.app.processing.Geometry
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
@@ -71,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.raweditor.app.data.recipe
 import com.raweditor.app.data.ExportFormat
 import com.raweditor.app.data.LibraryPhoto
 import com.raweditor.app.model.CropAspect
@@ -83,6 +89,8 @@ import kotlin.math.roundToInt
 enum class EditorTab(val label: String) {
     Adjust("光效"),
     ColorTools("色彩"),
+    Mixer("HSL"),
+    Masks("蒙版"),
     Curves("曲线"),
     Crop("裁剪"),
 }
@@ -92,6 +100,8 @@ enum class EditorTab(val label: String) {
 fun EditorScreen(
     viewModel: EditorViewModel,
     photo: LibraryPhoto,
+    sequence: List<LibraryPhoto>,
+    switchPhoto: (Int) -> Boolean,
     clipboard: EditParameters?,
     onCopy: (EditParameters) -> Unit,
     thumbnail: Bitmap?,
@@ -102,14 +112,62 @@ fun EditorScreen(
 ) {
     val state by viewModel.state.collectAsState()
     var tab by remember { mutableStateOf(EditorTab.Adjust) }
+    var full by remember { mutableStateOf(false) }
+    val tools = remember(photo.id) { MaskTools() }
+    val maskMode = tab == EditorTab.Masks && !full
+    val cropMode = tab == EditorTab.Crop && !full
+    ImmersiveBars(full)
+    androidx.activity.compose.BackHandler(enabled = full) { full = false }
     val aspect = state.params.crop.aspect
     var showExport by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(true) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val prefs=remember { context.getSharedPreferences("editor_tools",0) }
+    val focus=remember { com.raweditor.app.ui.components.AdjustFocus().apply { fine=prefs.getBoolean("fine",false) } }
+    val adjusting=focus.active!=null
+    var strip by remember { mutableStateOf(prefs.getBoolean("strip",true)) }
+    var sample by remember(photo.id,tab) { mutableStateOf<Offset?>(null) }
+    var order by remember { androidx.compose.runtime.mutableStateOf(
+        (prefs.getString("tabs","").orEmpty().split(",").mapNotNull { s -> EditorTab.entries.find { it.name==s } } + EditorTab.entries).distinct()) }
+    var ordering by remember { mutableStateOf(false) }
+    var historyOpen by remember(photo.id) { mutableStateOf(false) }
+    var location by remember(photo.id) { mutableStateOf(false) }
+    if(historyOpen) HistoryList(viewModel) { historyOpen=false }
+    if(ordering) ToolOrder(order,{ next ->
+        order=next
+        prefs.edit().putString("tabs",next.joinToString(",") { it.name }).apply()
+    }) { ordering=false }
+    if(location) PhotoLocation(photo.storedPath) { location=false }
     var menu by remember { mutableStateOf(false) }
+    var picking by remember(photo.id, tab) { mutableStateOf(false) }
+    var presets by remember(photo.id) { mutableStateOf(false) }
+    if (presets) PresetDialog(state.params, { presets = false }) { preset ->
+        viewModel.setParam { preset.copy(crop = it.crop, masks = it.masks) }
+    }
+    androidx.activity.compose.BackHandler(enabled = picking) { picking = false }
     var paste by remember { mutableStateOf(false) }
+    var split by remember(photo.id) { mutableStateOf(false) }
+    var warning by remember { mutableStateOf(false) }
+    val dividing = split && !maskMode && !cropMode && !picking
+    val alert = warning && !maskMode && !cropMode && !picking
+    androidx.activity.compose.BackHandler(enabled = dividing && !full) { split = false }
     var compare by remember(photo.id, tab) { mutableStateOf(false) }
+    val accelerated=remember(photo.id){prefs.getBoolean("gpu",false)}
+    var lastGpu by remember(photo.id){mutableStateOf<String?>(null)}
+    var curveDrag by remember(photo.id,tab){mutableStateOf(false)}
+    var shortcuts by remember {mutableStateOf(false)}
+    val warm=warmPhotos(sequence,photo.id,!state.loading && !state.exporting && state.previewBitmap!=null)
+    val active=if(curveDrag && tab==EditorTab.Curves)"曲线" else focus.active
+    val effect=gpuEffect(accelerated && !picking && !dividing && !compare && !maskMode && !cropMode &&
+        state.original!=null && !state.exporting && !state.loading,
+        active ?: lastGpu?.takeIf { state.params!=state.rendered },state.params)
+    androidx.compose.runtime.SideEffect {
+        viewModel.gpuDragging=active!=null && effect!=null
+        if(active!=null || state.params==state.rendered) lastGpu=active?.takeIf { effect!=null }
+    }
+    DisposableEffect(viewModel) { onDispose { viewModel.gpuDragging=false } }
     var zoom by remember(photo.id, tab) { mutableStateOf(1f) }
     var pan by remember(photo.id, tab) { mutableStateOf(Offset.Zero) }
     DisposableEffect(photo.id) {
@@ -118,11 +176,11 @@ fun EditorScreen(
     }
     if (paste && clipboard != null) {
         PasteDialog(1, { paste = false }) { crop ->
-            viewModel.setParam { if (crop) clipboard else clipboard.copy(crop = it.crop) }
+            viewModel.setParam { clipboard.copy(crop = if (crop) clipboard.crop else it.crop, masks = it.masks) }
             paste = false
         }
     }
-    LaunchedEffect(state.message) {
+    LaunchedEffect(photo.id, state.message) {
         state.message?.let {
             if (!state.exporting) showExport = false
             snackbarHostState.showSnackbar(it)
@@ -133,7 +191,7 @@ fun EditorScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            if (!full) TopAppBar(
                 title = {
                     Text(
                         photo.name,
@@ -148,17 +206,50 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    if (tab != EditorTab.Crop) {
-                        IconButton(onClick = { showInfo = !showInfo }) {
-                            Icon(Icons.Filled.Info, if (showInfo) "隐藏拍摄信息和直方图" else "显示拍摄信息和直方图",
-                                tint = if (showInfo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                    HistoryButton(false, state.canUndo && !state.exporting) {
+                        picking = false
+                        viewModel.stepHistory(false)
+                    }
+                    HistoryButton(true, state.canRedo && !state.exporting) {
+                        picking = false
+                        viewModel.stepHistory(true)
                     }
                     Box {
                         IconButton(onClick = { menu = true }, enabled = state.previewBitmap != null) {
                             Icon(Icons.Filled.MoreVert, "参数操作")
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text(if (split) "退出分屏对比" else "分屏对比") },
+                                onClick = {
+                                    menu = false; picking = false
+                                    if (!split && (maskMode || cropMode)) tab = EditorTab.Adjust
+                                    split = !split
+                                })
+                            DropdownMenuItem(text = { Text(if (warning) "关闭溢出警告" else "溢出警告") },
+                                onClick = {
+                                    menu = false; picking = false
+                                    if (!warning && (maskMode || cropMode)) tab = EditorTab.Adjust
+                                    warning = !warning
+                                })
+                            DropdownMenuItem(text = { Text("全屏看图") }, onClick = {
+                                menu = false; picking = false; full = true
+                            })
+                            DropdownMenuItem(text = { Text(if (showInfo) "隐藏拍摄信息和直方图" else "显示拍摄信息和直方图") },
+                                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                onClick = { menu = false; showInfo = !showInfo })
+                            DropdownMenuItem(text={Text(if(focus.fine) "关闭精细调整" else "开启精细调整")},onClick={
+                                focus.fine=!focus.fine; prefs.edit().putBoolean("fine",focus.fine).apply();menu=false
+                            })
+                            DropdownMenuItem(text={Text(if(strip) "隐藏照片胶卷" else "显示照片胶卷")},onClick={
+                                strip=!strip;prefs.edit().putBoolean("strip",strip).apply();menu=false
+                            })
+                            DropdownMenuItem(text={Text("导出调色回放 · MP4")},onClick={menu=false;viewModel.replay()})
+                            DropdownMenuItem(text={Text("编辑历史")},onClick={menu=false;historyOpen=true})
+                            DropdownMenuItem(text={Text("常用参数快捷栏")},onClick={menu=false;shortcuts=true})
+                            DropdownMenuItem(text={Text("工具顺序")},onClick={menu=false;ordering=true})
+                            DropdownMenuItem(text={Text("拍摄地点")},onClick={menu=false;location=true})
+                            DropdownMenuItem(text = { Text("调色预设") }, enabled = !state.exporting,
+                                onClick = { menu = false; picking = false; presets = true })
                             DropdownMenuItem(text = { Text("复制参数") }, onClick = {
                                 menu = false
                                 onCopy(state.params)
@@ -181,10 +272,56 @@ fun EditorScreen(
             )
         },
     ) { padding ->
-        EditorLayout(Modifier.fillMaxSize().padding(padding), tab, preview = {
-            BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF111213)).clipToBounds()) {
-                val preview = state.previewBitmap
-                val bmp = preview ?: thumbnail
+        // 只观察触摸边界，不消费事件，不干扰滑杆、曲线和双指裁剪。
+        val editor = Modifier.fillMaxSize().then(if (full) Modifier else Modifier.padding(padding)).pointerInput(photo.id) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                viewModel.beginGesture()
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    curveDrag=false
+                    viewModel.endGesture()
+                }
+            }
+        }
+        EditorLayout(editor, tab, full, preview = {
+            val enabled = !adjusting && !maskMode && !cropMode && !picking && !state.exporting && !state.loading
+            val swipe = if (!enabled || dividing) Modifier else Modifier.pointerInput(photo.id, full) {
+                awaitEachGesture {
+                    val first = awaitFirstDown(false, PointerEventPass.Initial)
+                    val fingers=mutableMapOf(first.id to first.position)
+                    var moved=false
+                    var valid = zoom == 1f
+                    var last = first.position
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.size != 1 || compare || zoom > 1f) valid = false
+                        for(p in event.changes){
+                            val start=fingers.getOrPut(p.id){p.position}
+                            if((p.position-start).getDistance()>viewConfiguration.touchSlop)moved=true
+                        }
+                        if(!moved && event.changes.none{it.pressed} && fingers.size in 2..3 &&
+                            event.changes.first().uptimeMillis-first.uptimeMillis<280){
+                            viewModel.stepHistory(fingers.size==3)
+                        }
+                        last = event.changes.first().position
+                    } while (event.changes.any { it.pressed })
+                    val d = last - first.position
+                    if (valid && kotlin.math.abs(d.x) > 64.dp.toPx() &&
+                        kotlin.math.abs(d.x) > 1.6f*kotlin.math.abs(d.y)) {
+                        switchPhoto(if (d.x < 0f) 1 else -1)
+                    }
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().background(if (full) Color.Black else Color(0xFF111213))
+                .clipToBounds().then(swipe)) {
+                val preview = lensPreview(state.previewBitmap,state.params.crop.distortion)
+                val before = lensPreview(if(compare || dividing) state.original else null,state.params.crop.distortion)
+                val placeholder=thumbnail ?: warm
+                val bmp = preview ?: placeholder
                 val detailAlpha by animateFloatAsState(
                     targetValue = if (preview == null) 0f else 1f,
                     animationSpec = tween(160), label = "raw_detail",
@@ -208,20 +345,23 @@ fun EditorScreen(
                         // 解码数据已直立（libraw 输出时应用了旋转标记），
                         // 这里按内容宽高比适配显示：竖拍照片完整显示、左右留边
                         val density = LocalDensity.current
-                        val scale = min(
-                            constraints.maxWidth.toFloat() / bmp.width,
-                            constraints.maxHeight.toFloat() / bmp.height,
-                        )
-                        val iw = (bmp.width * scale).roundToInt().coerceAtLeast(1)
-                        val ih = (bmp.height * scale).roundToInt().coerceAtLeast(1)
+                        val crop = state.params.crop
+                        val odd = crop.quarterTurns % 2 != 0
+                        val window = if (cropMode) null else crop.rect
+                        val width = (if (odd) bmp.height else bmp.width)*(window?.width ?: 1f)
+                        val height = (if (odd) bmp.width else bmp.height)*(window?.height ?: 1f)
+                        val scale = min(constraints.maxWidth/width,constraints.maxHeight/height)
+                        val iw = (width*scale).roundToInt().coerceAtLeast(1)
+                        val ih = (height*scale).roundToInt().coerceAtLeast(1)
                         val imageModifier = Modifier
                             .align(Alignment.Center)
                             .size(with(density) { iw.toDp() }, with(density) { ih.toDp() })
-                        val gestures = if (tab == EditorTab.Crop || preview == null) Modifier else Modifier
+                        val gestures = if (!enabled || preview == null) Modifier else Modifier
                             .pointerInput(photo.id, iw, ih) {
                                 try {
                                     detectTapGestures(
                                         onPress = { try { tryAwaitRelease() } finally { compare = false } },
+                                        onTap = { full = !full },
                                         onLongPress = { compare = true },
                                         onDoubleTap = { point ->
                                             if (zoom > 1f) { zoom = 1f; pan = Offset.Zero }
@@ -245,28 +385,56 @@ fun EditorScreen(
                                     zoom = next
                                 }
                             }
-                        Box(imageModifier.then(photoMotion).then(gestures)) {
-                            if (thumbnail != null && detailAlpha < 1f) {
-                                Image(thumbnail.asImageBitmap(), null, Modifier.fillMaxSize(),
+                        val geometry=remember(crop,bmp.width,bmp.height) {
+                            if(crop.warped) Geometry(crop,bmp.width,bmp.height) else null
+                        }
+                        val layer = Modifier.fillMaxSize().graphicsLayer {
+                            alpha = if (placeholder == null) 1f else detailAlpha
+                            previewTransform(state,cropMode)
+                            scaleX *= zoom
+                            scaleY *= zoom
+                            translationX = translationX * zoom + pan.x
+                            translationY = translationY * zoom + pan.y
+                        }.project(geometry)
+                        Box(imageModifier.then(photoMotion).then(gestures).clipToBounds()) {
+                            if (placeholder != null && detailAlpha < 1f) {
+                                Image(placeholder.asImageBitmap(), null, Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop)
                             }
                             if (preview != null) {
                                 Image(
-                                    bitmap = (if (compare) state.original ?: preview else preview).asImageBitmap(),
+                                    bitmap = (if (compare) before ?: preview else if(effect!=null) state.original ?: preview else preview).asImageBitmap(),
                                     contentDescription = photo.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                                        alpha = if (thumbnail == null) 1f else detailAlpha
-                                        previewTransform(state)
-                                        scaleX *= zoom
-                                        scaleY *= zoom
-                                        translationX = translationX * zoom + pan.x
-                                        translationY = translationY * zoom + pan.y
-                                    },
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = layer.then(if(effect==null) Modifier else Modifier.graphicsLayer { renderEffect=effect }).then(if (!picking) Modifier else Modifier.pointerInput(photo.id,geometry) {
+                                        // 在图层内部接收坐标，Compose 会反算缩放、旋转和翻转。
+                                        val radial=com.raweditor.app.processing.Radial(state.params.crop.distortion,preview.width,preview.height)
+                                        awaitEachGesture {
+                                            var p=awaitFirstDown(false)
+                                            try {
+                                                while(true) {
+                                                    p.consume()
+                                                    val u=p.position.x/size.width
+                                                    val v=p.position.y/size.height
+                                                    val mapped=geometry?.source(u,v)
+                                                    val pt=radial.source(mapped?.x ?: u,mapped?.y ?: v)
+                                                    sample=Offset(pt.x,pt.y)
+                                                    if(!p.pressed) {
+                                                        if(u in 0f..1f && v in 0f..1f && viewModel.pickWhite(pt.x,pt.y)) picking=false
+                                                        break
+                                                    }
+                                                    p=awaitPointerEvent().changes.singleOrNull() ?: break
+                                                }
+                                            } finally { sample=null }
+                                        }
+                                    }),
                                 )
+                                if (!adjusting && !compare && alert) ClippingOverlay(preview,layer)
+                                if (!adjusting && !compare && dividing) before?.let { BeforeAfter(it,layer) }
+                                if (maskMode) MaskOverlay(viewModel, tools, state.params, preview, layer,geometry)
                             }
                         }
-                        if (preview != null && tab == EditorTab.Crop) {
+                        if (preview != null && cropMode) {
                             Box(imageModifier) {
                                 CropOverlay(
                                     crop = state.params.crop,
@@ -278,14 +446,29 @@ fun EditorScreen(
                         }
                     }
                 }
-                if (compare || zoom > 1f) {
+                if(effect!=null && adjusting) Text("GPU 预览",color=Color.White,
+                    modifier=Modifier.align(Alignment.TopEnd).padding(10.dp).background(Color(0xAA111111),RoundedCornerShape(10.dp)).padding(6.dp))
+                if (!adjusting && alert && !compare) {
+                    Text("红 · 高光溢出     蓝 · 阴影溢出",
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp)
+                            .background(Color(0xC0000000), RoundedCornerShape(8.dp))
+                            .padding(horizontal=12.dp,vertical=6.dp), color=Color.White,
+                        style=MaterialTheme.typography.labelMedium)
+                }
+                if (picking) {
+                    sample?.let { point -> state.original?.let { Loupe(it,point,Modifier.align(Alignment.TopCenter)) } }
+                    if(sample==null) Text("按住拖动选取灰白区域，松手取样",
+                        modifier = Modifier.align(Alignment.TopCenter).padding(12.dp)
+                            .background(Color(0xCC111213), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp), color = Color.White)
+                } else if (compare || (!dividing && zoom > 1f)) {
                     Text(if (compare) "原图" else "${(zoom * 100).roundToInt()}%",
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
                             .background(Color(0xB3000000), RoundedCornerShape(8.dp))
                             .padding(horizontal = 12.dp, vertical = 6.dp), color = Color.White)
                 }
                 // 直方图
-                if (!compare && showInfo && tab != EditorTab.Crop) state.histogram?.let {
+                if (!adjusting && !dividing && !alert && !full && !maskMode && !picking && !compare && showInfo && !cropMode) state.histogram?.let {
                     HistogramView(
                         it,
                         Modifier
@@ -318,10 +501,10 @@ fun EditorScreen(
                     }
                 }
                 // 拍摄信息
-                if (!compare && showInfo && tab != EditorTab.Crop) state.info?.let { info ->
+                if (!adjusting && !dividing && !alert && !full && !maskMode && !picking && !compare && showInfo && !cropMode) state.info?.let { info ->
                     val wText = if (info.flip and 4 != 0) "${info.height}×${info.width}" else "${info.width}×${info.height}"
                     Text(
-                        "ISO ${info.iso}  ${info.shutterText}  ${info.focalText}  $wText",
+                        listOf(info.equipmentLabel,"ISO ${info.iso.takeIf{it>0} ?: "—"}  ${info.shutterText}  ${info.focalText}  $wText").filter{it.isNotBlank()}.joinToString("\n"),
                         color = Color.White,
                         fontSize = 11.sp,
                         modifier = Modifier
@@ -334,35 +517,50 @@ fun EditorScreen(
             }
 
         }, tools = {
+            val hold = remember(viewModel) { { active:Boolean -> viewModel.hold(active) } }
+            androidx.compose.runtime.CompositionLocalProvider(com.raweditor.app.ui.components.LocalHold provides hold,com.raweditor.app.ui.components.LocalFocus provides focus) {
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    EditorTab.entries.forEach { t ->
+                if (adjusting) {
+                    Box(Modifier.fillMaxWidth().height(48.dp),contentAlignment=Alignment.Center) {
+                        Text("正在调整  ·  $active",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                    }
+                } else Row(Modifier.fillMaxWidth().panelSwipe(photo.id,!picking && !state.loading && !state.exporting && !dividing,switchPhoto).padding(horizontal=8.dp)) {
+                    order.forEach { t ->
                         val active = tab == t
                         Tab(
                             selected = active, onClick = { tab = t },
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                                .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
-                            selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+
+                            modifier = Modifier.weight(1f),
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
                             unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
-                            Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+                                if (active) Box(Modifier.align(Alignment.BottomCenter).size(24.dp,3.dp)
+                                    .background(MaterialTheme.colorScheme.primary,RoundedCornerShape(2.dp)))
                                 Text(t.label, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
                 }
-                Box(Modifier.fillMaxWidth().weight(1f)) {
+                Favorites(prefs,shortcuts,{shortcuts=false},viewModel,state.params,tab==EditorTab.Adjust || tab==EditorTab.ColorTools)
+                Box(Modifier.fillMaxWidth().weight(1f).panelSwipe(photo.id,
+                    !picking && !state.exporting && !state.loading && !dividing && tab in listOf(EditorTab.Adjust,EditorTab.ColorTools,EditorTab.Mixer),switchPhoto)) {
                     when (tab) {
                         EditorTab.Adjust, EditorTab.ColorTools -> key(tab) {
                             AdjustPanel(
                                 params = state.params,
                                 color = tab == EditorTab.ColorTools,
+                                picking = picking,
+                                onPicker = { if (state.original != null && !state.exporting) picking = !picking },
+                                auto=viewModel::auto,
                                 onParam = viewModel::setParam,
                             )
                         }
+                        EditorTab.Masks -> MaskPanel(state.params, tools, viewModel)
+                        EditorTab.Mixer -> MixerPanel(state.params, viewModel::setParam)
                         EditorTab.Curves -> CurvesEditor(
                             points = state.params.curvePoints,
-                            onChange = { pts -> viewModel.setParam { it.copy(curvePoints = pts) } },
+                            onChange = { pts -> curveDrag=true;viewModel.setParam { it.copy(curvePoints = pts) } },
                             onReset = {
                                 viewModel.setParam { it.copy(curvePoints = EditParameters.defaultCurvePoints) }
                             },
@@ -375,16 +573,17 @@ fun EditorScreen(
                                 },
                                 onRotate = {
                                     viewModel.setParam {
-                                        it.copy(crop = it.crop.copy(quarterTurns = (it.crop.quarterTurns + 1) % 4))
+                                        it.copy(crop = it.crop.rotateClockwise())
                                     }
                                 },
-                                onFlipH = { viewModel.setParam { it.copy(crop = it.crop.copy(flipH = !it.crop.flipH)) } },
-                                onFlipV = { viewModel.setParam { it.copy(crop = it.crop.copy(flipV = !it.crop.flipV)) } },
+                                onFlipH = { viewModel.setParam { it.copy(crop = it.crop.copy(flipH = !it.crop.flipH,angle = -it.crop.angle,horizontal = -it.crop.horizontal)) } },
+                                onFlipV = { viewModel.setParam { it.copy(crop = it.crop.copy(flipV = !it.crop.flipV,angle = -it.crop.angle,vertical = -it.crop.vertical)) } },
                                 onReset = {
                                     viewModel.setParam { it.copy(crop = CropState()) }
                                 },
                             )
-                            Text("拖动裁剪框移动位置，双指缩放调整大小",
+                            GeometryControls(state.params.crop,viewModel)
+                            Text("拖动四角调整大小，拖动框内移动，双指缩放",
                                 Modifier.fillMaxWidth().padding(8.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -392,12 +591,15 @@ fun EditorScreen(
                         }
                     }
                 }
+                if(strip && sequence.size>1 && androidx.compose.ui.platform.LocalConfiguration.current.orientation!=android.content.res.Configuration.ORIENTATION_LANDSCAPE) Filmstrip(sequence,photo.id,!adjusting && !state.exporting && !state.loading,switchPhoto)
+            }
             }
         })
     }
 
     if (showExport) {
         ExportDialog(
+            image=state.previewBitmap, original=state.original, info=state.info, crop=state.params.crop,recipe=state.params.recipe(),
             exporting = state.exporting,
             initialFormat = defaultFormat,
             initialQuality = defaultQuality,
@@ -411,19 +613,20 @@ fun EditorScreen(
 private fun EditorLayout(
     modifier: Modifier,
     tab: EditorTab,
+    full: Boolean,
     preview: @Composable () -> Unit,
     tools: @Composable () -> Unit,
 ) {
     BoxWithConstraints(modifier) {
-        if (maxWidth >= 560.dp && maxWidth > maxHeight) {
-            val panelWidth = (maxWidth * .42f).coerceIn(284.dp, 400.dp)
+        if (full) preview() else if (maxWidth >= 520.dp && maxWidth > maxHeight) {
+            val panelWidth = (maxWidth * .43f).coerceIn(300.dp, 480.dp)
             Row(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxHeight()) { preview() }
                 Surface(Modifier.width(panelWidth).fillMaxHeight(), content = tools)
             }
         } else {
             val panelHeight = when (tab) {
-                EditorTab.Crop -> minOf(190.dp, maxHeight * .45f)
+                EditorTab.Crop -> minOf(316.dp, maxHeight * .45f)
                 EditorTab.Curves -> minOf(330.dp, maxHeight * .49f)
                 else -> minOf(326.dp, maxHeight * .45f)
             }
@@ -435,45 +638,26 @@ private fun EditorLayout(
     }
 }
 
-/** 预览变换：旋转/翻转/裁剪区域放大居中（解码数据已直立，这里只叠加用户旋转） */
-private fun GraphicsLayerScope.previewTransform(state: EditorUiState) {
+/** 与导出统一为先旋转、后翻转，最后按定向坐标裁剪。裁剪时始终展示完整照片。 */
+private fun GraphicsLayerScope.previewTransform(state: EditorUiState, editing: Boolean) {
     val crop = state.params.crop
-    rotationZ = ((crop.quarterTurns * 90) % 360).toFloat()
-    val r = crop.rect
-    if (r != null) {
-        val s = min(1f / r.width, 1f / r.height)
-        scaleX = (if (crop.flipH) -1f else 1f) * s
-        scaleY = (if (crop.flipV) -1f else 1f) * s
-        translationX = size.width / 2f - (r.left + r.width / 2f) * size.width * s
-        translationY = size.height / 2f - (r.top + r.height / 2f) * size.height * s
-    } else {
-        scaleX = if (crop.flipH) -1f else 1f
-        scaleY = if (crop.flipV) -1f else 1f
-        translationX = 0f
-        translationY = 0f
+    val odd = crop.quarterTurns % 2 != 0
+    val rect = if (editing) null else crop.rect
+    val w = size.width / (rect?.width ?: 1f)
+    val h = size.height / (rect?.height ?: 1f)
+    rotationZ = crop.quarterTurns * 90f
+    scaleX = (if (odd) h else w) / size.width * (if (if (odd) crop.flipV else crop.flipH) -1f else 1f)
+    scaleY = (if (odd) w else h) / size.height * (if (if (odd) crop.flipH else crop.flipV) -1f else 1f)
+    if (rect != null) {
+        translationX = (.5f-(rect.left+rect.right)*.5f)*w
+        translationY = (.5f-(rect.top+rect.bottom)*.5f)*h
     }
 }
 
 private fun applyAspect(viewModel: EditorViewModel, a: CropAspect) {
-    val ratio = a.ratio
+    val bmp = viewModel.state.value.previewBitmap ?: return
     viewModel.setParam {
-        it.copy(
-            crop = if (ratio == null) {
-                it.crop.copy(rect = null, aspect = a)
-            } else {
-                val w = if (ratio >= 1f) 1f else ratio
-                val h = if (ratio >= 1f) 1f / ratio else 1f
-                it.crop.copy(
-                    aspect = a,
-                    rect = CropRect(
-                        (1f - w) / 2f,
-                        (1f - h) / 2f,
-                        (1f + w) / 2f,
-                        (1f + h) / 2f,
-                    )
-                )
-            }
-        )
+        it.copy(crop = it.crop.copy(aspect=a,rect=it.crop.fit(a,bmp.width,bmp.height)))
     }
 }
 

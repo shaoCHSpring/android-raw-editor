@@ -27,31 +27,85 @@ object PhotoRenderer {
     }
 
     suspend fun export(context: Context, decoder: RawDecoder, info: RawFileInfo,
-        params: EditParameters, options: ExportOptions, wb: FloatArray? = null): String {
+        params: EditParameters, options: ExportOptions, wb: FloatArray? = null): SavedPhoto {
+        val before=if(options.comparison) render(decoder,EditParameters(crop=params.crop),FloatArray(4),true,2048) else null
         val rendered = render(decoder, params, wb ?: gains(decoder, params), false)
         var result = rendered
         return try {
             withContext(Dispatchers.Default) {
-                result = FileExporter.finish(rendered, options)
+                result = FileExporter.finish(rendered, options.copy(recipe=params.recipe()), info,before)
                 FileExporter.save(context, result, info, options)
             }
-        } finally { result.recycle() }
+        } finally { result.recycle();before?.recycle() }
     }
 
-    private suspend fun render(d: RawDecoder, p: EditParameters, wb: FloatArray, small: Boolean): Bitmap {
+    suspend fun frame(d:RawDecoder,p:EditParameters,edge:Int)=render(d,p,gains(d,p),true,edge)
+
+    suspend fun collage(ctx:Context,photos:List<LibraryPhoto>,opts:ExportOptions,proof:Boolean,
+        tick:suspend (Int)->Unit={}):Pair<Bitmap,RawFileInfo> {
+        val cols=opts.design.columns
+        val rows=(photos.size+cols-1)/cols
+        val side=if(proof)640 else (opts.longEdge.takeIf{it>0}?:3240).coerceIn(256,4096)
+        val cell=side/maxOf(rows,cols)
+        val gap=maxOf(1,cell/65)
+        val out=Bitmap.createBitmap(cols*cell,rows*cell,Bitmap.Config.ARGB_8888)
+        val canvas=android.graphics.Canvas(out)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        val paint=android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        val edits=PhotoEdits(ctx)
+        photos.forEachIndexed{i,photo->
+            tick(i)
+            val p=edits.read(photo.id)
+            val b=if(proof)thumbnail(ctx,photo,p) else withPhoto(photo){frame(it,p,cell*2)}
+            val r=i/cols;val col=i%cols
+            val n=minOf(cols,photos.size-r*cols)
+            val x=(cols-n)*cell/2+col*cell;val y=r*cell
+            val s=minOf(b.width,b.height);val left=(b.width-s)/2;val top=(b.height-s)/2
+            canvas.drawBitmap(b,android.graphics.Rect(left,top,left+s,top+s),android.graphics.Rect(x+gap,y+gap,x+cell-gap,y+cell-gap),paint)
+            if(!proof)b.recycle()
+        }
+        val meta=RawFileInfo(out.width,out.height,0,0,0,0,3,"Collage","")
+        return out to meta
+    }
+
+    suspend fun sample(photo:LibraryPhoto,p:EditParameters)=queue.withLock {
+        withPhoto(photo) { d ->
+            val info=d.info(photo.name)
+            val before=render(d,EditParameters(),FloatArray(4),true)
+            Triple(render(d,p.copy(crop=com.raweditor.app.model.CropState()),gains(d,p),true),before,info)
+        }
+    }
+
+    private suspend fun render(d: RawDecoder, p: EditParameters, wb: FloatArray, small: Boolean,edge:Int=512): Bitmap {
         val tone = withContext(Dispatchers.Default) { ToneProcessor.prepare(p) }
         val src = d.processRows(small, p.isWbNeutral, wb, p.highlightRecovery) { w, h, read ->
-            val scale = if (small) minOf(1.0, 512.0 / maxOf(w,h)) else 1.0
+            val scale = if (small) minOf(1.0, edge.toDouble() / maxOf(w,h)) else 1.0
             val ow = (w * scale).roundToInt().coerceAtLeast(1)
             val oh = (h * scale).roundToInt().coerceAtLeast(1)
             val bmp = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
             val rows = if (small) 1 else maxOf(1, (1 shl 20) / (w * 3))
             val band = IntArray(w * 3 * rows)
+            val neighbors = if (p.finish.detail) IntArray(w*3*(rows+2)) else null
             val argb = IntArray(ow * rows)
+            val local = LocalTone.build(w, h, p) { line, index ->
+                check(read(line, index, 1) == w * 3)
+            }
+            val effects = if (p.finish.effects) FilmEffects(p,ow,oh) else null
+            val masks = MaskProcessor.build(p, w, h)
             var y = 0
             while (y < oh) {
                 val n = minOf(rows, oh - y)
-                check(read(band, y * h / oh, n) == w * 3 * n) { "读取解码数据失败" }
+                val start = y*h/oh
+                if (neighbors == null) {
+                    check(read(band, start, n) == w * 3 * n) { "读取解码数据失败" }
+                } else {
+                    val first = maxOf(0,start-1)
+                    val count = minOf(h,start+n+1)-first
+                    check(read(neighbors,first,count) == w*3*count)
+                    DetailFilter.render(neighbors,start-first,band,0,w,n,count,p.finish)
+                }
+                masks?.apply(band, 0, y * h / oh, n)
+                local?.apply(band, 0, y * h / oh, n)
                 if (ow < w) {
                     for (x in 0 until ow) {
                         val offset = (x * w / ow) * 3
@@ -59,6 +113,7 @@ object PhotoRenderer {
                     }
                 }
                 tone?.apply(band, 0, ow * n)
+                effects?.apply(band,0,y,n)
                 rgb16RowToArgb(band, 0, argb, ow * n)
                 bmp.setPixels(argb, 0, ow, 0, y, ow, n)
                 y += n

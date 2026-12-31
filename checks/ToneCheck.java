@@ -9,7 +9,7 @@ class ToneCheck {
         var defaults = new EditParameters();
         checkContrast(defaults);
         for (float s : new float[]{-1, -.5f, -.09f, .09f, .5f, 1}) {
-            var p = defaults.copy(0,0,0,s,0,0,0,0,0,0,2,defaults.getCurvePoints(),defaults.getCrop());
+            var p = defaults.copy(0,0,0,s,0,0,0,0,0,0,2,defaults.getCurvePoints(),defaults.getCrop(),0,0,defaults.getHsl(),defaults.getMasks(),defaults.getFinish());
             var tone = (ToneProcessor.RowTone) ToneProcessor.INSTANCE.prepare(p, null);
             int[] ramp = new int[65536*3];
             for (int i=0; i<ramp.length; i++) ramp[i] = i/3;
@@ -48,7 +48,7 @@ class ToneCheck {
         var random = new java.util.Random(115);
         for (int step = -100; step <= 100; step++) {
             var p = defaults.copy(0,step/100f,0,0,0,0,0,0,0,0,2,
-                defaults.getCurvePoints(),defaults.getCrop());
+                defaults.getCurvePoints(),defaults.getCrop(),0,0,defaults.getHsl(),defaults.getMasks(),defaults.getFinish());
             var tone = (ToneProcessor.RowTone) ToneProcessor.INSTANCE.prepare(p, null);
             if (step == 0) {
                 assert tone == null;

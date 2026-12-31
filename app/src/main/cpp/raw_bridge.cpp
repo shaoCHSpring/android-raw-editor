@@ -6,6 +6,7 @@
 
 #include <jni.h>
 #include <cstring>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <string>
@@ -22,9 +23,75 @@ static std::mutex g_processedMutex;
 
 static void setError(const std::string &msg) { g_lastError = msg; }
 
+static void decodeError(int result) {
+    switch (result) {
+    case LIBRAW_FILE_UNSUPPORTED:
+    case LIBRAW_NOT_IMPLEMENTED:
+        setError("未识别为可解码的 RAW，请确认相机型号和压缩方式。可尝试无损 RAW 或无损 DNG");
+        break;
+    case LIBRAW_IO_ERROR:
+    case LIBRAW_INPUT_CLOSED:
+        setError("读取失败，文件可能不完整、格式不匹配或读卡器已断开");
+        break;
+    case LIBRAW_TOO_BIG:
+    case LIBRAW_UNSUFFICIENT_MEMORY:
+    case LIBRAW_MEMPOOL_OVERFLOW:
+        setError("图像尺寸过大或内存不足，请关闭其他应用后重试");
+        break;
+    default:
+        setError("无法解析原片，可能是压缩方式不兼容或数据不完整");
+    }
+}
+
 static LibRaw *handleOf(jlong h) { return reinterpret_cast<LibRaw *>(h); }
 
+#include <unistd.h>
+#include <sys/stat.h>
+#include <memory>
+
+// Duplicate the already authorized descriptor. Reopening its path can be denied by scoped storage.
+class CardStream final : public LibRaw_bigfile_datastream {
+public:
+    explicit CardStream(int fd) : LibRaw_bigfile_datastream("") {
+        struct stat st{};
+        f = nullptr;
+        _fsize = 0;
+        if (fstat(fd, &st) || st.st_size <= 0 || lseek(fd, 0, SEEK_SET) < 0) return;
+        int owned = dup(fd);
+        if (owned < 0) return;
+        f = fdopen(owned, "rb");
+        if (!f) close(owned);
+        else _fsize = st.st_size;
+    }
+};
+
+class CardRaw final : public LibRaw {
+public:
+    CardStream stream;
+    explicit CardRaw(int fd) : stream(fd) {}
+    ~CardRaw() override { recycle(); }
+};
+
 extern "C" {
+JNIEXPORT jlong JNICALL
+Java_com_raweditor_app_data_RawBridge_nativeCard(JNIEnv *, jobject, jint fd) {
+    try {
+        auto raw = std::make_unique<CardRaw>(fd);
+        if (!raw->stream.valid()) { decodeError(LIBRAW_IO_ERROR); return 0; }
+        const int status = raw->open_datastream(&raw->stream);
+        if (status != LIBRAW_SUCCESS) { decodeError(status); return 0; }
+        return reinterpret_cast<jlong>(static_cast<LibRaw *>(raw.release()));
+    } catch (...) { decodeError(LIBRAW_DATA_ERROR); return 0; }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_raweditor_app_data_RawBridge_nativeUnpackCard(JNIEnv *, jobject, jlong handle) {
+    auto *raw = handleOf(handle);
+    const int status = raw ? raw->unpack() : LIBRAW_INPUT_CLOSED;
+    if (status != LIBRAW_SUCCESS) decodeError(status);
+    return status == LIBRAW_SUCCESS;
+}
+
 
 // ------------------------------------------------------------
 // nativeOpen: 打开文件 + unpack（解包元数据与原始数据索引）
@@ -40,14 +107,16 @@ Java_com_raweditor_app_data_RawBridge_nativeOpen(JNIEnv *env, jobject, jstring p
     }
 
     LibRaw *raw = new LibRaw();
-    if (raw->open_file(cpath) != LIBRAW_SUCCESS) {
-        setError("文件无法解析：可能不是受支持的 RAW 格式");
+    int status = raw->open_file(cpath);
+    if (status != LIBRAW_SUCCESS) {
+        decodeError(status);
         delete raw;
         env->ReleaseStringUTFChars(path, cpath);
         return 0;
     }
-    if (raw->unpack() != LIBRAW_SUCCESS) {
-        setError("RAW 数据解包失败：可能是 HDR/HEIF 变体、该机型暂未被此版本 LibRaw 支持，或文件已损坏");
+    status = raw->unpack();
+    if (status != LIBRAW_SUCCESS) {
+        decodeError(status);
         raw->recycle();
         delete raw;
         env->ReleaseStringUTFChars(path, cpath);
@@ -97,6 +166,10 @@ Java_com_raweditor_app_data_RawBridge_nativeEquipment(JNIEnv *env, jobject, jlon
     append(d.idata.make, sizeof(d.idata.make));
     append(d.idata.model, sizeof(d.idata.model));
     append(d.lens.Lens, sizeof(d.lens.Lens));
+    append(d.idata.normalized_make, sizeof(d.idata.normalized_make));
+    append(d.idata.normalized_model, sizeof(d.idata.normalized_model));
+    append(d.lens.makernotes.Lens, sizeof(d.lens.makernotes.Lens));
+    append(d.lens.LensMake, sizeof(d.lens.LensMake));
     auto bytes = env->NewByteArray(result.size());
     if (bytes) env->SetByteArrayRegion(bytes, 0, result.size(),
         reinterpret_cast<const jbyte *>(result.data()));
@@ -166,7 +239,18 @@ Java_com_raweditor_app_data_RawBridge_nativeProcessToBuffer(JNIEnv *env, jobject
         env->GetFloatArrayRegion(wbMul, 0, 4, mul);
     }
 
-    raw->imgdata.params.use_camera_wb = useCameraWb ? 1 : 0;
+    // Prefer the recorded balance; incomplete multipliers can produce a severe cast.
+    const auto &data = raw->imgdata;
+    const auto &gain = data.color.cam_mul;
+    bool recorded = true;
+    for (int i=0; i < 3; ++i)
+        recorded = recorded && std::isfinite(gain[i]) && gain[i] > 0.f;
+    const bool autoFallback = useCameraWb && !recorded && data.idata.colors == 3
+        && !data.color.as_shot_wb_applied;
+    raw->imgdata.params.use_auto_wb = autoFallback ? 1 : 0;
+    raw->imgdata.params.use_camera_wb = useCameraWb && !autoFallback ? 1 : 0;
+    // Three-pass interpolation for full resolution X-Trans. Other sensors retain the camera default.
+    raw->imgdata.params.user_qual = !halfSize && data.idata.filters == LIBRAW_XTRANS ? 3 : -1;
     raw->imgdata.params.use_camera_matrix = 1;
     for (int c = 0; c < 4; c++) raw->imgdata.params.user_mul[c] = mul[c];
     raw->imgdata.params.half_size = halfSize ? 1 : 0;
@@ -175,8 +259,9 @@ Java_com_raweditor_app_data_RawBridge_nativeProcessToBuffer(JNIEnv *env, jobject
     raw->imgdata.params.output_bps = 16;
     raw->imgdata.params.no_auto_bright = 1; // 曝光等由上层控制
 
-    if (raw->dcraw_process() != LIBRAW_SUCCESS) {
-        setError("解码失败：数据异常或该机型暂不支持");
+    const int status = raw->dcraw_process();
+    if (status != LIBRAW_SUCCESS) {
+        decodeError(status);
         return nullptr;
     }
     int erc = 0;
@@ -266,7 +351,7 @@ Java_com_raweditor_app_data_RawBridge_nativeGetCameraWb(JNIEnv *env, jobject, jl
     jfloat out[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     for (int c = 0; c < 4; c++) {
         const float m = raw->imgdata.color.pre_mul[c];
-        out[c] = m > 0.0f ? m : (c == 3 ? out[1] : 1.0f);
+        out[c] = std::isfinite(m) && m > 0.0f ? m : (c == 3 ? out[1] : 1.0f);
     }
     jfloatArray arr = env->NewFloatArray(4);
     if (arr) env->SetFloatArrayRegion(arr, 0, 4, out);

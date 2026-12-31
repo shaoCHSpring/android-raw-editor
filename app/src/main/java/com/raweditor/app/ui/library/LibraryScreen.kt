@@ -126,6 +126,13 @@ fun LibraryScreen(
     var origin by remember { mutableStateOf(TransformOrigin(1f, 0f)) }
     val snackbar = remember { SnackbarHostState() }
 
+    val gridPrefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("library_grid",0)
+    var columns by remember { androidx.compose.runtime.mutableStateOf(gridPrefs.getInt("columns",3).coerceIn(2,6)) }
+    var months by remember { mutableStateOf(false) }
+    if (months) MonthAlbums(state.index.photos, { months=false }) {
+        viewModel.selectGroup(it)
+        months=false
+    }
     var showRating by remember { mutableStateOf(false) }
     var showPaste by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
@@ -135,12 +142,28 @@ fun LibraryScreen(
     var showMoveSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    var cardTree by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val reader=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { cardTree=it }
+    cardTree?.let { tree ->
+        CardBrowser(tree,state.index.photos,{cardTree=null}) { chosen ->
+            cardTree=null
+            viewModel.importFiles(chosen,true)
+        }
+        return
+    }
+
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.importFiles(uris)
     }
 
+    state.importIssues?.let { issues ->
+        AlertDialog(onDismissRequest={viewModel.dismissIssues()},
+            title={Text("部分原片未导入")},
+            text={androidx.compose.foundation.lazy.LazyColumn { item { Text(issues) } }},
+            confirmButton={TextButton(onClick={viewModel.dismissIssues()}){Text("知道了")}})
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -148,7 +171,8 @@ fun LibraryScreen(
         }
     }
 
-    val photos = remember(state.index.photos, state.selectedGroup, state.edits) { state.visiblePhotos }
+    val photos = state.visiblePhotos
+    var minimized by remember(state.batch==null){mutableStateOf(false)}
     val importPhotos: () -> Unit = { picker.launch(arrayOf("*/*")) }
     BackHandler(enabled = state.selection.isNotEmpty()) { viewModel.clearSelection() }
 
@@ -165,6 +189,7 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (state.selection.isEmpty()) {
+                        androidx.compose.material3.TextButton({reader.launch(null)}) { Text("读卡器选片") }
                         IconButton(
                             onClick = { onOpenSettings(origin) },
                             modifier = Modifier.onGloballyPositioned { coords ->
@@ -218,17 +243,23 @@ fun LibraryScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            val started = state.index.photos.isNotEmpty() || state.query.isNotEmpty() || state.duplicates != null
+            if (state.selection.isEmpty() && (started || state.trash.isNotEmpty() || state.batch != null))
+                CatalogBar(state,viewModel){minimized=false}
+            if (started) {
             GroupChips(
                 scroll = groupScroll,
                 groups = state.index.groups,
                 selected = state.selectedGroup,
                 onSelect = viewModel::selectGroup,
             )
-            if (photos.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={ months=true }) {
+                    Text(if(state.selectedGroup.startsWith(ALBUM_PREFIX)) state.selectedGroup.removePrefix(ALBUM_PREFIX)+" ▾" else "拍摄相册 ▾")
+                }
                     Text("${photos.size} 张照片", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.weight(1f))
-                    Text(if (state.selection.isEmpty()) "长按多选" else "轻触照片切换选择",
+                    Text(if (state.selection.isEmpty()) "双指缩放 · 长按多选" else "点选照片",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -236,13 +267,24 @@ fun LibraryScreen(
                 when {
                     state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     photos.isEmpty() -> EmptyState(
+                        reader = { reader.launch(null) },
+                        filtered = state.query.isNotEmpty() || state.duplicates != null,
                         all = state.selectedGroup == GROUP_ALL,
-                        onAction = if (state.selectedGroup == GROUP_ALL) importPhotos else ({ viewModel.selectGroup(GROUP_ALL) }),
+                        onAction = {
+                            if (state.query.isNotEmpty() || state.duplicates != null) {
+                                viewModel.order("",state.sort,state.reverse)
+                                if(state.duplicates != null) viewModel.duplicates()
+                            } else if(state.selectedGroup == GROUP_ALL) importPhotos() else viewModel.selectGroup(GROUP_ALL)
+                        },
                         modifier = Modifier.align(Alignment.Center),
                     )
                     else -> LazyVerticalGrid(
                         state = grid,
-                        columns = GridCells.Adaptive(104.dp),
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.pinchGrid(columns) { count ->
+                            columns=count
+                            gridPrefs.edit().putInt("columns",count).apply()
+                        },
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -295,16 +337,22 @@ fun LibraryScreen(
         showPaste = false
     }
     if (showExport) ExportDialog(false, defaultFormat, defaultQuality, state.selection.size,
+        selection=photos.filter{it.id in state.selection},first=photos.firstOrNull { it.id in state.selection },
         onExport = { showExport = false; viewModel.exportSelected(it) },
         onDismiss = { showExport = false })
-    state.batch?.let { batch ->
-        AlertDialog(onDismissRequest = {}, title = { Text("导出照片  ${batch.done} / ${batch.total}") },
+    if(!minimized) state.batch?.let { batch ->
+        AlertDialog(onDismissRequest = {minimized=true}, title = { Text("导出照片  ${batch.done} / ${batch.total}") },
             text = {
                 Column {
+                    Text("等待任务 ${state.waiting} 组")
+                    Row{
+                        TextButton({minimized=true}){Text("后台运行")}
+                        TextButton({viewModel.pauseBatch()},enabled=!batch.stopping){Text(if(batch.paused)"继续" else "当前张后暂停")}
+                    }
                     Text(batch.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     LinearProgressIndicator(progress = { batch.done.toFloat() / batch.total },
                         modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
-                    Text(if (batch.stopping) "正在完成当前照片…" else "请保持应用在前台",
+                    Text(if (batch.stopping) "正在完成当前照片…" else "可切换至其他应用，通知栏查看进度",
                         modifier = Modifier.padding(top = 12.dp))
                 }
             },
@@ -333,7 +381,7 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("删除照片") },
-            text = { Text("确定删除选中的 ${state.selection.size} 张照片吗？应用内副本将被永久删除，导入前的原文件不受影响。") },
+            text = { Text("确定删除选中的 ${state.selection.size} 张照片吗？应用内副本将移入回收站，可恢复，导入前的原文件不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteSelected()
@@ -543,42 +591,29 @@ private fun SelectionBar(
 }
 
 @Composable
-private fun EmptyState(all: Boolean, onAction: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyState(reader: () -> Unit, filtered: Boolean, all: Boolean, onAction: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(132.dp, 104.dp)) {
-            val unit = size.width / 132f
-            fun p(x: Int, y: Int) = Offset(unit * x, unit * y)
-            val corner = CornerRadius(unit * 10)
-            rotate(-13f) {
-                drawRoundRect(colors.primary.copy(alpha = .18f), p(12, 12), Size(96*unit, 72*unit), corner)
-            }
-            rotate(7f) {
-                drawRoundRect(colors.primaryContainer, p(26, 16), Size(96*unit, 72*unit), corner)
-                drawCircle(colors.primary, 7*unit, p(95, 36))
-                drawPath(Path().apply {
-                    moveTo(36*unit, 74*unit)
-                    lineTo(61*unit, 42*unit)
-                    lineTo(80*unit, 64*unit)
-                    lineTo(94*unit, 52*unit)
-                    lineTo(112*unit, 74*unit)
-                    close()
-                }, colors.primary)
-            }
-        }
+        LibraryArt(Modifier.size(224.dp,156.dp))
         Spacer(Modifier.height(16.dp))
-        Text(if (all) "导入第一张 RAW 照片" else "这个分组还没有照片",
+        Text(if (filtered) "没有匹配的照片" else if (all) "导入第一张 RAW 照片" else "这个分组还没有照片",
             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Text(if (all) "支持多选 CR2、CR3，按拍摄日期自动分组" else "在全部照片中长按选择，再移入分组",
+        Text(if (filtered) "试试其他关键词，或清除筛选" else if (all) "CR3  ·  CR2  ·  NEF  ·  ARW  ·  RAF  ·  DNG" else "在全部照片中长按选择，再移入分组",
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
-        Button(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) {
-            if (all) {
+        Button(onClick = onAction, modifier = Modifier.width(218.dp).heightIn(min = 50.dp)) {
+            if (all && !filtered) {
                 Icon(Icons.Filled.Add, null)
                 Spacer(Modifier.width(6.dp))
             }
-            Text(if (all) "导入照片" else "查看全部照片")
+            Text(if (filtered) "清除筛选" else if (all) "导入照片" else "查看全部照片")
+        }
+        if (all && !filtered) {
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.OutlinedButton(reader, Modifier.width(218.dp).heightIn(min=50.dp)) {
+                Text("读卡器选片")
+            }
         }
     }
 }

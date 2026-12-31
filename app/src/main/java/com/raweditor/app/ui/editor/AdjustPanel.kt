@@ -22,20 +22,40 @@ import kotlin.math.roundToInt
 fun AdjustPanel(
     params: EditParameters,
     color: Boolean,
+    picking: Boolean,
+    onPicker: () -> Unit,
+    auto: (String)->Unit,
     onParam: ((EditParameters) -> EditParameters) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 4.dp)) {
         if (!color) {
+            androidx.compose.foundation.layout.Row(Modifier.padding(horizontal=16.dp)) {
+                androidx.compose.material3.FilledTonalButton(onClick={auto("曝光")},modifier=Modifier.weight(1f)) { Text("自动曝光") }
+                androidx.compose.material3.FilledTonalButton(onClick={auto("调色")},modifier=Modifier.padding(start=8.dp).weight(1f)) { Text("自动调色") }
+            }
             SliderRow(
                 "曝光", params.exposure, -4f..4f,
-                String.format(Locale.US, "%+.2f EV", params.exposure),
+                String.format(Locale.US, "%+.2f EV", params.exposure), inputScale = 1f,
             ) { v -> onParam { it.copy(exposure = v) } }
             SliderRow("对比度", params.contrast, -1f..1f) { v -> onParam { it.copy(contrast = v) } }
             SliderRow("高光", params.highlights, -1f..1f) { v -> onParam { it.copy(highlights = v) } }
             SliderRow("阴影", params.shadows, -1f..1f) { v -> onParam { it.copy(shadows = v) } }
             SliderRow("白色", params.whites, -1f..1f) { v -> onParam { it.copy(whites = v) } }
             SliderRow("黑色", params.blacks, -1f..1f) { v -> onParam { it.copy(blacks = v) } }
+            SliderRow("清晰度", params.clarity, -1f..1f) { v -> onParam { it.copy(clarity = v) } }
+            SliderRow("去朦胧", params.dehaze, -1f..1f) { v -> onParam { it.copy(dehaze = v) } }
+            val f = params.finish
+            Optics(params,6..9,onParam)
+            SliderRow("锐化", f.sharp, 0f..1f) { v -> onParam { it.copy(finish=it.finish.copy(sharp=v)) } }
+            SliderRow("明度降噪", f.luma, 0f..1f) { v -> onParam { it.copy(finish=it.finish.copy(luma=v)) } }
+            SliderRow("彩色降噪", f.chroma, 0f..1f) { v -> onParam { it.copy(finish=it.finish.copy(chroma=v)) } }
+            SliderRow("暗角", f.vignette, -1f..1f) { v -> onParam { it.copy(finish=it.finish.copy(vignette=v)) } }
+            SliderRow("胶片颗粒", f.grain, 0f..1f) { v -> onParam { it.copy(finish=it.finish.copy(grain=v)) } }
+            SliderRow("颗粒大小", f.grainSize, 0f..1f, defaultValue=.35f) { v -> onParam { it.copy(finish=it.finish.copy(grainSize=v)) } }
         } else {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = onPicker, modifier = Modifier.padding(horizontal = 16.dp)
+            ) { Text(if (picking) "取消取色" else "白平衡吸管") }
             SliderRow(
                 "色温", params.temperature, -1f..1f,
                 if (params.temperature == 0f) "原片" else "≈ ${params.temperatureKelvin().roundToInt()} K",
@@ -53,9 +73,11 @@ fun AdjustPanel(
             ) { v -> onParam { it.copy(tint = v) } }
             SliderRow("自然饱和度", params.vibrance, -1f..1f, rail = Rail.Chroma) { v -> onParam { it.copy(vibrance = v) } }
             SliderRow("饱和度", params.saturation, -1f..1f, rail = Rail.Chroma) { v -> onParam { it.copy(saturation = v) } }
+            GradingPanel(params, onParam)
+            Optics(params,0..5,onParam)
         }
         Text(
-            "双击参数名复位",
+            "点击数值输入 · 长按名称临时关闭 · 双击复位",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),

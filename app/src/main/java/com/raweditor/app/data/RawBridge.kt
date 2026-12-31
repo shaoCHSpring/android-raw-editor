@@ -13,6 +13,9 @@ object RawBridge {
     /**
      * 打开 RAW 文件。成功返回句柄(>0)，失败返回 0，错误信息见 [nativeGetLastError]。
      */
+    external fun nativeCard(fd:Int):Long
+    external fun nativeUnpackCard(handle:Long):Boolean
+
     external fun nativeOpen(path: String): Long
 
     /** 上一次 native 调用的错误信息（可能为空字符串） */

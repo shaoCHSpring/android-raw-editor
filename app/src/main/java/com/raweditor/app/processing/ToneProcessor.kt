@@ -21,17 +21,30 @@ object ToneProcessor {
     /** 对 16bit 交织 RGB 数据（0..65535）应用色调参数，返回新数组 */
     suspend fun apply(src: IntArray, width: Int, height: Int, p: EditParameters): IntArray {
         val tone = prepare(p) ?: return src
-        return src.copyOf().also { processRows(it, width, height, tone) }
+        return src.copyOf().also { processRows(it, width, height, tone, p, src) }
     }
 
     suspend fun applyInPlace(src: IntArray, width: Int, height: Int, p: EditParameters) {
         val tone = prepare(p) ?: return
-        processRows(src, width, height, tone)
+        processRows(src, width, height, tone, p, if (p.finish.detail) src.copyOf() else src)
     }
 
-    private suspend fun processRows(src: IntArray, width: Int, height: Int, tone: RowTone) = coroutineScope {
+    private suspend fun processRows(src: IntArray, width: Int, height: Int, tone: RowTone, p: EditParameters, original: IntArray) = coroutineScope {
+        val local = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            LocalTone.build(width, height, p) { row, y ->
+                src.copyInto(row, 0, y * width * 3, (y + 1) * width * 3)
+            }
+        }
+        val masks = kotlinx.coroutines.withContext(Dispatchers.Default) { MaskProcessor.build(p,width,height) }
+        val effects = if (p.finish.effects) FilmEffects(p,width,height) else null
         splitRows(height).map { (from, to) ->
-            launch(Dispatchers.Default) { tone.apply(src, from * width * 3, (to - from) * width) }
+            launch(Dispatchers.Default) {
+                if (p.finish.detail) DetailFilter.render(original, from, src, from*width*3, width, to-from, height, p.finish)
+                masks?.apply(src, from * width * 3, from, to - from)
+                local?.apply(src, from * width * 3, from, to - from)
+                tone.apply(src, from * width * 3, (to - from) * width)
+                effects?.apply(src, from*width*3, from, to-from)
+            }
         }.joinAll()
     }
 
@@ -41,6 +54,8 @@ object ToneProcessor {
         private val contrastDelta: IntArray?,
         private val vibrance: Float,
         private val saturation: Float,
+        private val mixer: ColorMixer?,
+        private val grading: Grading?,
     ) {
         fun apply(row: IntArray, offset: Int, pixels: Int) {
             if (lut != null) {
@@ -86,6 +101,8 @@ object ToneProcessor {
                     i += 3
                 }
             }
+            grading?.apply(row, offset, pixels)
+            mixer?.apply(row, offset, pixels)
             if (vibrance != 0f || saturation != 0f) {
                 var i = offset
                 val end = offset + pixels * 3
@@ -122,7 +139,9 @@ object ToneProcessor {
             val weight = 1.0 - i / 32768.0
             2.0.pow(p.shadows * 1.35 * weight * weight).toFloat()
         }
-        return RowTone(shadows, lut, contrastTable(p.contrast), p.vibrance, p.saturation)
+        return RowTone(shadows, lut, contrastTable(p.contrast), p.vibrance, p.saturation,
+            if (p.hsl == EditParameters.neutralHsl) null else ColorMixer(p.hsl),
+            if (p.finish.grading) Grading(p.finish.wheels) else null)
     }
 
     /** 中灰固定，黑白两端斜率回到 1。滑杆中段变化更细，正负方向对称。 */
@@ -174,7 +193,7 @@ object ToneProcessor {
      * 由曲线控制点生成 65536 项曲线 LUT。
      * 使用 Fritsch–Carlson 单调三次 Hermite 插值，保证结果单调（不会产生异常色阶）。
      */
-    private fun buildCurveLut(points: List<CurvePoint>): FloatArray {
+    internal fun buildCurveLut(points: List<CurvePoint>): FloatArray {
         val sorted = (points + listOf(CurvePoint(0f, 0f), CurvePoint(1f, 1f)))
             .map { CurvePoint(it.x.coerceIn(0f, 1f), it.y.coerceIn(0f, 1f)) }
             .sortedBy { it.x }

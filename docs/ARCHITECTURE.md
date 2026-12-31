@@ -11,7 +11,7 @@
   │
   │ nativeOpen / nativeProcessToBuffer（JNI）
   ▼
-LibRaw 0.21.3（NDK，静态链接）
+LibRaw 0.22.3（NDK，静态链接）
   ├─ open_file + unpack
   │    → 传感器数据、元数据
   ├─ unpack_thumb（导入照片库时）
@@ -66,7 +66,7 @@ CanonRawEditor/
 │       ├── cpp/
 │       │   ├── CMakeLists.txt              # NDK 构建入口，整合 LibRaw
 │       │   ├── raw_bridge.cpp              # JNI：打开/信息/解码/行带读取
-│       │   ├── LibRaw-0.21.3/              # LibRaw 源码（LGPL 2.1 / CDDL 1.0）
+│       │   ├── LibRaw-0.22.3/              # LibRaw 源码（LGPL 2.1 / CDDL 1.0）
 │       │   └── LibRaw-cmake-master/        # LibRaw 官方 CMake 脚本
 │       ├── java/com/raweditor/app/
 │       │   ├── MainActivity.kt

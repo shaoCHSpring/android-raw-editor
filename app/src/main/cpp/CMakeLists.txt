@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ================= LibRaw（完整 RAW 解码管线） =================
 # 源码位置
-set(LIBRAW_PATH ${CMAKE_CURRENT_SOURCE_DIR}/LibRaw-0.21.3 CACHE STRING "LibRaw source directory" FORCE)
+set(LIBRAW_PATH ${CMAKE_CURRENT_SOURCE_DIR}/LibRaw-0.22.3 CACHE STRING "LibRaw source directory" FORCE)
 
 # Android 上关闭一切可选依赖：静态库、无 OpenMP、无 LCMS/Jasper/JPEG(仅影响有损 DNG)、无示例
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)

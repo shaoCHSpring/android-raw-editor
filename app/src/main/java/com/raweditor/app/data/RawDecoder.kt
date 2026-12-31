@@ -16,6 +16,12 @@ class RawDecoder private constructor(
     private val mutex = Mutex()
 
     companion object {
+        internal fun fromCard(fd:Int):RawDecoder {
+            val h=RawBridge.nativeCard(fd)
+            check(h!=0L){RawBridge.nativeGetLastError()}
+            return RawDecoder(h,"")
+        }
+
         suspend fun open(path: String): RawDecoder = withContext(Dispatchers.Default) {
             val h = RawBridge.nativeOpen(path)
             if (h == 0L) {
@@ -25,11 +31,19 @@ class RawDecoder private constructor(
         }
     }
 
+    internal suspend fun unpackCard()=mutex.withLock {
+        check(path.isEmpty() && RawBridge.nativeUnpackCard(handle)){RawBridge.nativeGetLastError()}
+    }
+
     suspend fun info(name: String): RawFileInfo = mutex.withLock {
         withContext(Dispatchers.Default) {
             val a = RawBridge.nativeGetInfo(handle)
                 ?: throw IllegalStateException("读取信息失败：${RawBridge.nativeGetLastError()}")
             val equipment = RawBridge.nativeEquipment(handle)?.decodeToString()?.split('\u0000').orEmpty()
+            fun field(i:Int)=equipment.getOrNull(i).orEmpty().trim().takeUnless {
+                it.equals("unknown",true) || it=="----" || it=="(null)"
+            }.orEmpty()
+            val lens=field(2).ifBlank{field(5)}
             RawFileInfo(
                 width = a[0],
                 height = a[1],
@@ -42,9 +56,9 @@ class RawDecoder private constructor(
                 path = path,
                 capturedAt = a.getOrElse(7) { 0 } * 1000L,
                 aperture100 = a[8], shutterMicros = a[9],
-                make = equipment.getOrNull(0).orEmpty(),
-                model = equipment.getOrNull(1).orEmpty(),
-                lens = equipment.getOrNull(2).orEmpty(),
+                make = field(3).ifBlank{field(0)},
+                model = field(1).ifBlank{field(4)},
+                lens = if(lens.isNotEmpty() && field(6).isNotEmpty() && !lens.startsWith(field(6),true)) field(6)+" "+lens else lens,
             )
         }
     }

@@ -38,7 +38,7 @@ class ExportCheck {
         stream.write(bytes[0]); stream.write(bytes,1,bytes.length-1);
         assert ImageIO.read(new ByteArrayInputStream(out.toByteArray())).getWidth()==32;
         assert Arrays.equals(exif,Arrays.copyOfRange(out.toByteArray(),12,12+exif.length));
-        var opts=new ExportOptions(ExportFormat.Jpeg,95,1080,"../My:Photo","mark",true,2);
+        var opts=new ExportOptions(ExportFormat.Jpeg,95,1080,"../My:Photo","mark",true,2,FrameStyle.None);
         assert opts.filename("x.cr3").equals("_My_Photo_002.jpg");
         System.out.println("EXIF fields, JPEG stream and file names passed");
     }

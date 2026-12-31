@@ -144,14 +144,26 @@ fun RawEditorApp() {
                         onBack = back,
                     )
                     is Route.Editor -> {
-                        val vm: EditorViewModel = viewModel(key = "editor_${r.photo.id}")
+                        val sequence = remember(r.photo.id) { libState.visiblePhotos }
+                        var current by remember(r.photo.id) { mutableStateOf(r) }
+                        val vm: EditorViewModel = viewModel(key = "editor_${current.photo.id}")
                         EditorScreen(
                             viewModel = vm,
-                            photo = r.photo,
+                            photo = current.photo,
+                            sequence = sequence,
+                            switchPhoto = { direction ->
+                                val position = sequence.indexOfFirst { it.id == current.photo.id }
+                                val next = sequence.getOrNull(position + direction)
+                                if (position >= 0 && next != null && route == r) {
+                                    current = Route.Editor(next, null)
+                                    lastPhoto = current
+                                    true
+                                } else false
+                            },
                             clipboard = libState.clipboard,
                             onCopy = libraryVm::copyEdits,
-                            thumbnail = r.thumb,
-                            photoMotion = sharedPhoto(r.photo.id),
+                            thumbnail = current.thumb,
+                            photoMotion = sharedPhoto(current.photo.id),
                             defaultFormat = settings.exportFormat,
                             defaultQuality = settings.exportQuality,
                             onBack = back,
